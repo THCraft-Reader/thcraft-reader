@@ -1,5 +1,6 @@
 #include "ChapterHtmlSlimParser.h"
 
+#include <ComplexShaper.h>
 #include <FsHelpers.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
@@ -519,10 +520,14 @@ bool isDropCapPunctuation(const uint32_t cp) {
 }  // namespace
 
 // Returns false (and restores the captured text to the word buffer) once the
-// capture is too long to be an initial letter.
+// capture is too long to be an initial letter, or reaches text that must be
+// shaped: a drop cap draws codepoints one by one, which would split the cluster.
 bool ChapterHtmlSlimParser::captureDropCapCodepoint(const char* bytes, const int length) {
   constexpr uint8_t MAX_DROP_CAP_CODEPOINTS = 3;
-  if (dropCap.length + length > static_cast<int>(MAX_DROP_CAP_BYTES) || dropCap.codepoints >= MAX_DROP_CAP_CODEPOINTS) {
+  const bool needsShaping =
+      length >= 3 && ComplexShaper::startsComplexScript(reinterpret_cast<const unsigned char*>(bytes));
+  if (needsShaping || dropCap.length + length > static_cast<int>(MAX_DROP_CAP_BYTES) ||
+      dropCap.codepoints >= MAX_DROP_CAP_CODEPOINTS) {
     cancelDropCapToWord();
     return false;
   }
@@ -1072,8 +1077,10 @@ void ChapterHtmlSlimParser::consumeCodepoint(std::string_view bytes, uint32_t cp
     } else if (whitespace) {
       // Several words: not an initial letter after all.
       if (dropCap.length > 0) cancelDropCapToWord();
-    } else if (captureDropCapCodepoint(bytes.data(), static_cast<int>(bytes.size()))) {
-      return;
+    } else {
+      // Where the word starts if the capture is cancelled back into it.
+      if (dropCap.length == 0) partWordVisibleOffset = visibleOffset;
+      if (captureDropCapCodepoint(bytes.data(), static_cast<int>(bytes.size()))) return;
     }
   }
 

@@ -104,6 +104,7 @@ class ParsedText {
   bool focusReadingEnabled;
   bool isNaturalAlign;
   bool hasRtlWord;
+  bool hasComplexWord = false;
   bool droppedWords = false;
   bool thaiJustificationMetrics = false;
   std::unique_ptr<char[]> thaiPrefixScratch;

@@ -1,6 +1,7 @@
 #include "Section.h"
 
 #include <BufferedFile.h>
+#include <ComplexShaper.h>
 #include <FontCacheManager.h>
 #include <GfxRenderer.h>
 #include <HalStorage.h>
@@ -110,7 +111,10 @@ namespace {
 // v76: Combined Thai v75 shaping and upstream v74 advance rounding.
 // Upstream v75: Headings are not hyphenated.
 // v77: Combined v76 layout and upstream v75 heading hyphenation.
-constexpr uint8_t SECTION_FILE_VERSION = 77;
+// Upstream v76: Indic text is measured as shaped glyphs, and TextBlocks store each
+//      complex-script word's drawn form so page turns never shape.
+// v78: Combined v77 layout and upstream v76 Indic display forms.
+constexpr uint8_t SECTION_FILE_VERSION = 78;
 // Written into the version field while a build is in progress; patched to
 // SECTION_FILE_VERSION only when the build is finalized. An abandoned /
 // crash-interrupted .bin therefore carries version 0, which loadSectionFile rejects
@@ -522,6 +526,7 @@ bool Section::startBuild(const ReaderRenderSpec& spec, const std::function<void(
   ctx->parser->setTextSpacing(spec.characterSpacing, spec.wordSpacingPercent);
   ctx->parser->setParagraphIndentSpaces(spec.paragraphIndentSpaces);
   Hyphenator::setPreferredLanguage(epub->getLanguage());
+  ComplexShaper::setDocumentLanguage(epub->getLanguage().c_str());
   build_ = std::move(ctx);
 
   if (!build_->parser->beginParse()) {

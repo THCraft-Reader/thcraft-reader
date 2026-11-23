@@ -54,16 +54,26 @@ class GfxRenderer {
     top = 10;
     return true;
   }
+  struct LaidOutText {
+    const char* text;
+    const char* display;
+  };
   struct TextDraw {
     int x;
     std::string text;
     EpdFontFamily::Style style;
     BidiUtils::BidiBaseDir direction;
   };
+  // Every string drawText received, in order (a laid-out word's display form when it has one).
   mutable std::vector<TextDraw> textDraws;
   void drawText(int, int x, int, const char* text, bool, EpdFontFamily::Style style,
                 BidiUtils::BidiBaseDir direction = BidiUtils::BidiBaseDir::AUTO, int8_t = 0, uint16_t = 0) const {
     textDraws.push_back({x, text, style, direction});
+  }
+  void drawText(int font, int x, int y, const LaidOutText& text, bool black, EpdFontFamily::Style style,
+                BidiUtils::BidiBaseDir baseDir = BidiUtils::BidiBaseDir::AUTO, int8_t tracking = 0,
+                uint16_t thaiExtraPixels = 0) const {
+    drawText(font, x, y, text.display ? text.display : text.text, black, style, baseDir, tracking, thaiExtraPixels);
   }
   void drawTextRotated90CW(int, int, int, const char*, bool = true, EpdFontFamily::Style = EpdFontFamily::REGULAR,
                            uint16_t = 0) const {}
@@ -131,6 +141,12 @@ class GfxRenderer {
     }
     return width;
   }
+  int getTextAdvanceX(int font, const LaidOutText& text, EpdFontFamily::Style style, int8_t tracking = 0,
+                      BidiUtils::BidiBaseDir baseDir = BidiUtils::BidiBaseDir::AUTO,
+                      TextMeasureMode mode = TextMeasureMode::Layout, uint16_t thaiExtraPixels = 0) const {
+    return getTextAdvanceX(font, text.display ? text.display : text.text, style, tracking, baseDir, mode,
+                           thaiExtraPixels);
+  }
   int getKerning(int, uint32_t left, uint32_t right, EpdFontFamily::Style, int8_t tracking = 0) const {
     return trackingBetween(left, right, tracking);
   }
@@ -163,6 +179,15 @@ class GfxRenderer {
     if (includeHyphen) ensureSdCardFontReady(fontId, "-", mask);
     return true;
   }
+
+  bool resolveForDisplay(int, const char*, EpdFontFamily::Style, std::string&) const { return false; }
+  inline static unsigned shapingMemoStarts = 0;
+  struct ShapingMemoScope {
+    explicit ShapingMemoScope(bool enabled = true) {
+      if (enabled) ++shapingMemoStarts;
+    }
+    ~ShapingMemoScope() {}
+  };
 
  private:
   FontVariantProvider fontVariantProvider_;

@@ -18,8 +18,6 @@ struct RecentBook {
 
   static constexpr uint16_t PROGRESS_UNKNOWN = 0xFFFF;
   bool hasProgress() const { return progressBp <= 10000; }
-
-  bool operator==(const RecentBook& other) const { return path == other.path; }
 };
 
 class RecentBooksStore : public PersistableStore<RecentBooksStore> {

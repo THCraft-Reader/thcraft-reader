@@ -14,7 +14,7 @@
 #include "../CjkBreaks.h"
 
 size_t TextBlock::arenaSize(const uint16_t wordCount, const bool hasFocus, const bool hasThaiExpansion,
-                            const uint16_t textBytes) {
+                            const uint16_t textBytes, const bool hasDisplay, const uint16_t displayBytes) {
   // Layout documented in TextBlock.h: 16-bit arrays first, then 8-bit arrays, then text.
   size_t size =
       static_cast<size_t>(wordCount) * (sizeof(SourceRange) + sizeof(uint16_t) + sizeof(int16_t) + sizeof(uint8_t));
@@ -22,6 +22,9 @@ size_t TextBlock::arenaSize(const uint16_t wordCount, const bool hasFocus, const
     size += static_cast<size_t>(wordCount) * (sizeof(uint16_t) + sizeof(uint8_t));
   }
   if (hasThaiExpansion) size += static_cast<size_t>(wordCount) * sizeof(uint16_t);
+  if (hasDisplay) {
+    size += static_cast<size_t>(wordCount) * sizeof(uint16_t) + displayBytes;
+  }
   return size + textBytes;
 }
 
@@ -41,6 +44,9 @@ void TextBlock::bindArenaPointers() {
     thaiExtraPixelsArr = reinterpret_cast<const uint16_t*>(base + off);
     off += wc * 2;
   }
+  if (displayPresent) {
+    off += wc * 2;
+  }
   stylesArr = base + off;
   off += wc;
   if (focusPresent) {
@@ -55,7 +61,7 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
                      const std::vector<uint16_t>& focusSplitX, const BlockStyle& blockStyle,
                      std::vector<std::string> rubyTexts, std::vector<LinkSpan> linkSpans,
                      const std::vector<SourceRange>& ranges, const uint16_t paragraphStartWord,
-                     std::span<const uint16_t> thaiExtraPixels)
+                     const std::vector<std::string>& displayWords, std::span<const uint16_t> thaiExtraPixels)
     : blockStyle(blockStyle),
       paragraphStartWord(paragraphStartWord),
       rubyTexts(std::move(rubyTexts)),
@@ -71,10 +77,12 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
   // Focus annotations are optional: empty vectors mean no word in this block has a split.
   // When present, they must be sized in lockstep with words[].
   const bool hasFocus = !focusBoundary.empty();
+  const bool hasDisplay = !displayWords.empty();
   if ((!ranges.empty() && ranges.size() != words.size()) || words.size() != wordXpos.size() ||
       words.size() != wordStyles.size() || words.size() > 10000 ||
       (paragraphStartWord != UINT16_MAX && paragraphStartWord >= words.size()) ||
-      (hasFocus && (words.size() != focusBoundary.size() || words.size() != focusSplitX.size()))) {
+      (hasFocus && (words.size() != focusBoundary.size() || words.size() != focusSplitX.size())) ||
+      (hasDisplay && words.size() != displayWords.size())) {
     LOG_ERR("TXB", "Construction failed: size mismatch (words=%u, xpos=%u, styles=%u, boundary=%u, splitX=%u)",
             static_cast<uint32_t>(words.size()), static_cast<uint32_t>(wordXpos.size()),
             static_cast<uint32_t>(wordStyles.size()), static_cast<uint32_t>(focusBoundary.size()),
@@ -92,7 +100,9 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
 
   numWords = static_cast<uint16_t>(words.size());
   focusPresent = hasFocus;
+  displayPresent = hasDisplay;
   if (numWords == 0) {
+    displayPresent = false;
     return;  // valid empty block, no arena
   }
 
@@ -108,8 +118,21 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
     return;
   }
   textBytes = static_cast<uint16_t>(totalText);
+  size_t totalDisplay = 0;
+  if (displayPresent) {
+    for (const auto& d : displayWords) totalDisplay += d.empty() ? 0 : d.size() + 1;
+    if (totalDisplay > UINT16_MAX - 1) {
+      LOG_ERR("TXB", "Display text %u bytes exceeds arena limit; drawing unshaped",
+              static_cast<uint32_t>(totalDisplay));
+      displayPresent = false;
+      totalDisplay = 0;
+    }
+    // Every word draws as its own text (nothing was shaped or reordered).
+    if (totalDisplay == 0) displayPresent = false;
+  }
+  displayBytes = static_cast<uint16_t>(totalDisplay);
 
-  const size_t size = arenaSize(numWords, focusPresent, thaiExpansionPresent, textBytes);
+  const size_t size = arenaSize(numWords, focusPresent, thaiExpansionPresent, textBytes, displayPresent, displayBytes);
   arena = makeUniqueNoThrow<uint8_t[]>(size);
   if (!arena) {
     // Evict rebuildable caches (SD-font mini data, render glyph cache) and
@@ -121,7 +144,9 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
     LOG_ERR("TXB", "OOM: arena %u bytes", static_cast<uint32_t>(size));
     numWords = 0;
     textBytes = 0;
+    displayBytes = 0;
     focusPresent = false;
+    displayPresent = false;
     isValid = false;
     return;
   }
@@ -152,6 +177,21 @@ TextBlock::TextBlock(const std::vector<std::string>& words, const std::vector<in
   }
   if (thaiExpansionPresent) {
     std::copy(thaiExtraPixels.begin(), thaiExtraPixels.end(), const_cast<uint16_t*>(thaiExtraPixelsArr));
+  }
+  if (displayPresent) {
+    auto* displayOff = const_cast<uint16_t*>(displayOffsets());
+    auto* display = const_cast<char*>(displayText());
+    uint16_t dOff = 0;
+    for (uint16_t i = 0; i < numWords; i++) {
+      if (displayWords[i].empty()) {
+        displayOff[i] = NO_DISPLAY;
+        continue;
+      }
+      displayOff[i] = dOff;
+      memcpy(display + dOff, displayWords[i].data(), displayWords[i].size());
+      dOff += static_cast<uint16_t>(displayWords[i].size());
+      display[dOff++] = '\0';
+    }
   }
 }
 
@@ -258,7 +298,7 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
 
         const int lastWordIdx = i + groupWordCount - 1;
         const int lastWordWidth =
-            renderer.getTextAdvanceX(fontId, wordText(lastWordIdx), wordStyle(lastWordIdx), tracking);
+            renderer.getTextAdvanceX(fontId, laidOutWord(lastWordIdx), wordStyle(lastWordIdx), tracking);
         const int groupActualWidth = (xposArr[lastWordIdx] + lastWordWidth) - xposArr[i];
 
         RubyDrawInfo& info = rubies[i];
@@ -340,11 +380,12 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
 
   for (uint16_t i = 0; i < numWords; i++) {
     const char* word = wordText(i);
+    const uint8_t boundary = focusBoundary(i);
+    const GfxRenderer::LaidOutText laidOut = laidOutWord(i);
     const int wordX = xposArr[i] + x;
     const EpdFontFamily::Style currentStyle = wordStyle(i);
     const auto baseDir =
         static_cast<BidiUtils::BidiBaseDir>(BidiUtils::detectParagraphLevel(word, blockStyle.isRtl ? 1 : 0));
-    const uint8_t boundary = focusBoundary(i);
     const int wordFont = wordFontData ? renderFontId(renderer, wordFontId(i, sectionFontId), sectionFontId) : fontId;
     const int wordAscender = wordFont == fontId && !wordFontData ? ascender : renderer.getFontAscenderSize(wordFont);
 
@@ -382,7 +423,7 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
       renderer.drawText(wordFont, prefixX, wordY, boldBuf, true, boldStyle, baseDir, tracking);
       renderer.drawText(wordFont, suffixX, wordY, word + boldLen, true, currentStyle, baseDir, tracking);
     } else {
-      renderer.drawText(wordFont, drawX, wordY, word, true, currentStyle, baseDir, tracking, thaiExpansion(i));
+      renderer.drawText(wordFont, drawX, wordY, laidOut, true, currentStyle, baseDir, tracking, thaiExpansion(i));
     }
 
     // Horizontal ruby text rendering
@@ -421,13 +462,18 @@ void TextBlock::render(const GfxRenderer& renderer, const int sectionFontId, con
 
     if (EpdFontFamily::hasTextDecoration(currentStyle)) {
       int lineStartX = drawX;
-      int lineWidth = renderer.getTextAdvanceX(wordFont, word, currentStyle, tracking, baseDir,
+      int lineWidth = renderer.getTextAdvanceX(wordFont, laidOut, currentStyle, tracking, baseDir,
                                                GfxRenderer::TextMeasureMode::Rendered, thaiExpansion(i));
 
       // Do not decorate the synthetic em-space used for paragraph indentation.
-      if (wordTextLen(i) >= 3 && static_cast<uint8_t>(word[0]) == 0xE2 && static_cast<uint8_t>(word[1]) == 0x80 &&
-          static_cast<uint8_t>(word[2]) == 0x83) {
-        const char* visibleText = word + 3;
+      const auto startsWithEmSpace = [](const char* s) {
+        return static_cast<uint8_t>(s[0]) == 0xE2 && static_cast<uint8_t>(s[1]) == 0x80 &&
+               static_cast<uint8_t>(s[2]) == 0x83;
+      };
+      if (wordTextLen(i) >= 3 && startsWithEmSpace(word)) {
+        const char* visibleDisplay =
+            laidOut.display && startsWithEmSpace(laidOut.display) ? laidOut.display + 3 : nullptr;
+        const GfxRenderer::LaidOutText visibleText{word + 3, visibleDisplay};
         lineStartX += renderer.getTextAdvanceX(wordFont, "\xe2\x80\x83", currentStyle, tracking, baseDir,
                                                GfxRenderer::TextMeasureMode::Rendered);
         lineWidth = renderer.getTextAdvanceX(wordFont, visibleText, currentStyle, tracking, baseDir,
@@ -483,11 +529,17 @@ bool TextBlock::serialize(HalFile& file) const {
   // exactly the on-disk layout (see TextBlock.h), so one write covers all
   // per-word arrays and the text blob.
   serialization::writePod(file, numWords);
-  serialization::writePod(file, static_cast<uint8_t>((focusPresent ? 1 : 0) | (thaiExpansionPresent ? 2 : 0)));
+  serialization::writePod(file, static_cast<uint8_t>((focusPresent ? FLAG_FOCUS : 0) |
+                                                    (thaiExpansionPresent ? FLAG_THAI_EXPANSION : 0) |
+                                                    (displayPresent ? FLAG_DISPLAY : 0)));
   serialization::writePod(file, textBytes);
   serialization::writePod(file, paragraphStartWord);
+  if (displayPresent) {
+    serialization::writePod(file, displayBytes);
+  }
   if (numWords > 0) {
-    const size_t size = arenaSize(numWords, focusPresent, thaiExpansionPresent, textBytes);
+    const size_t size =
+        arenaSize(numWords, focusPresent, thaiExpansionPresent, textBytes, displayPresent, displayBytes);
     if (file.write(arena.get(), size) != size) {
       LOG_ERR("TXB", "Serialization failed: arena write (%u bytes)", static_cast<uint32_t>(size));
       return false;
@@ -536,11 +588,18 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
   uint8_t flags;
   uint16_t textBytes;
   uint16_t paragraphStartWord;
+  uint16_t displayBytes = 0;
+  constexpr uint8_t KNOWN_FLAGS = FLAG_FOCUS | FLAG_THAI_EXPANSION | FLAG_DISPLAY;
   if (file.read(&wc, sizeof(wc)) != sizeof(wc) || file.read(&flags, sizeof(flags)) != sizeof(flags) ||
       file.read(&textBytes, sizeof(textBytes)) != sizeof(textBytes) ||
       file.read(&paragraphStartWord, sizeof(paragraphStartWord)) != sizeof(paragraphStartWord) ||
-      (flags & ~uint8_t{3})) {
+      (flags & ~KNOWN_FLAGS)) {
     LOG_ERR("TXB", "Deserialization failed: truncated header or unknown flags");
+    return nullptr;
+  }
+  const bool hasDisplay = (flags & FLAG_DISPLAY) != 0;
+  if (hasDisplay && (file.read(&displayBytes, sizeof(displayBytes)) != sizeof(displayBytes) || wc == 0)) {
+    LOG_ERR("TXB", "Deserialization failed: bad display header");
     return nullptr;
   }
 
@@ -563,11 +622,14 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
   block->numWords = wc;
   block->textBytes = textBytes;
   block->paragraphStartWord = paragraphStartWord;
-  block->focusPresent = (flags & 1) != 0;
-  block->thaiExpansionPresent = (flags & 2) != 0;
+  block->displayBytes = displayBytes;
+  block->focusPresent = (flags & FLAG_FOCUS) != 0;
+  block->thaiExpansionPresent = (flags & FLAG_THAI_EXPANSION) != 0;
+  block->displayPresent = hasDisplay;
 
   if (wc > 0) {
-    const size_t size = arenaSize(wc, block->focusPresent, block->thaiExpansionPresent, textBytes);
+    const size_t size = arenaSize(wc, block->focusPresent, block->thaiExpansionPresent, textBytes, hasDisplay,
+                                  displayBytes);
     block->arena = makeUniqueNoThrow<uint8_t[]>(size);
     if (!block->arena) {
       LOG_ERR("TXB", "OOM: arena %u bytes", static_cast<uint32_t>(size));
@@ -592,6 +654,24 @@ std::unique_ptr<TextBlock> TextBlock::deserialize(HalFile& file) {
       if (textOff[i] <= textOff[i - 1] || textOff[i] >= textBytes || text[textOff[i] - 1] != '\0') {
         LOG_ERR("TXB", "Deserialization failed: corrupt word offset %u", i);
         return nullptr;
+      }
+    }
+    // Display offsets: each either absent or the start of a NUL-terminated
+    // entry inside the display region.
+    if (hasDisplay) {
+      const uint16_t* displayOff = block->displayOffsets();
+      const char* display = block->displayText();
+      if (displayBytes == 0 || display[displayBytes - 1] != '\0') {
+        LOG_ERR("TXB", "Deserialization failed: corrupt display layout");
+        return nullptr;
+      }
+      for (uint16_t i = 0; i < wc; i++) {
+        const uint16_t off = displayOff[i];
+        if (off == NO_DISPLAY) continue;
+        if (off >= displayBytes || (off > 0 && display[off - 1] != '\0')) {
+          LOG_ERR("TXB", "Deserialization failed: corrupt display offset %u", i);
+          return nullptr;
+        }
       }
     }
   }

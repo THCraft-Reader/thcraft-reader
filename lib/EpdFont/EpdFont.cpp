@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <cstring>
 
+#include "ShapingTokens.h"
+
 void EpdFont::getTextBounds(const char* string, const int startX, const int startY, int* minX, int* minY, int* maxX,
                             int* maxY, const bool nativeLigatures) const {
   *minX = startX;
@@ -33,6 +35,7 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
 #else
   constexpr bool shapedText = false;
 #endif
+  shaping::PendingGlyph shaped;
   while (*string) {
 #if THAI_SHAPING
     if (shapedText && string >= nativeUntil) {
@@ -72,9 +75,11 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
 #endif
     cp = utf8NextCodepoint(reinterpret_cast<const uint8_t**>(&string));
     if (!cp) break;
-    const bool isCombining = utf8IsCombiningMark(cp);
+    if (shaped.consume(cp)) continue;
+    const bool isShaped = shaping::isGlyphToken(cp);
+    const bool isCombining = !isShaped && utf8IsCombiningMark(cp);
 
-    if (!isCombining && nativeLigatures) {
+    if (!isCombining && !isShaped && nativeLigatures) {
       cp = applyLigatures(cp, string);
     }
 
@@ -85,12 +90,15 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
       // combining marks to stale base metrics.
       if (!isCombining) {
         lastBaseX += fp4::toPixel(prevAdvanceFP);  // flush pending advance before resetting
+        // A missing shaped glyph still moves the pen by its shaped advance, as in drawText.
+        if (isShaped) lastBaseX += fp4::toPixel(shaped.advanceOr(0));
         prevCp = 0;
         prevAdvanceFP = 0;
         lastBaseLeft = 0;
         lastBaseWidth = 0;
         lastBaseTop = 0;
       }
+      shaped.reset();
       continue;
     }
 
@@ -98,14 +106,14 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
     const int raiseBy = isCombining ? combiningMark::raiseAboveBase(anchor, glyph->top, glyph->height, lastBaseTop) : 0;
 
     if (!isCombining && prevCp != 0) {
-      const auto kernFP = getKerning(prevCp, cp);  // 4.4 fixed-point kern
+      const auto kernFP = isShaped || shaping::isGlyphToken(prevCp) ? 0 : getKerning(prevCp, cp);  // 4.4 kern
       lastBaseX += fp4::toPixel(prevAdvanceFP + kernFP);
     }
 
     const int glyphBaseX = isCombining ? combiningMark::anchorOver(anchor, lastBaseX, lastBaseLeft, lastBaseWidth,
                                                                    glyph->left, glyph->width)
-                                       : lastBaseX;
-    const int glyphBaseY = startY - raiseBy;
+                                       : lastBaseX + shaped.dx;
+    const int glyphBaseY = startY - raiseBy + shaped.dy;
 
     *minX = std::min(*minX, glyphBaseX + glyph->left);
     *maxX = std::max(*maxX, glyphBaseX + glyph->left + glyph->width);
@@ -117,9 +125,10 @@ void EpdFont::getTextBounds(const char* string, const int startX, const int star
       lastBaseLeft = glyph->left;
       lastBaseWidth = glyph->width;
       lastBaseTop = glyph->top;
-      prevAdvanceFP = glyph->advanceX;  // 12.4 fixed-point
+      prevAdvanceFP = shaped.advanceOr(glyph->advanceX);  // 12.4 fixed-point
       prevCp = cp;
     }
+    shaped.reset();
   }
 }
 

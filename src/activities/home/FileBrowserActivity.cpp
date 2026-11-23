@@ -403,11 +403,17 @@ void FileBrowserActivity::showEntryActions() {
     return;
   }
 
-  const bool isDirectory = files[nav.selected].back() == '/';
-  static constexpr StrId FILE_OPTIONS[] = {StrId::STR_OPEN, StrId::STR_DELETE, StrId::STR_RENAME, StrId::STR_FILE_SORT};
-  static constexpr StrId DIRECTORY_OPTIONS[] = {StrId::STR_OPEN, StrId::STR_DELETE, StrId::STR_FILE_SORT};
-  optionPopup.show(StrId::STR_FILENAME, isDirectory ? DIRECTORY_OPTIONS : FILE_OPTIONS, isDirectory ? 3 : 4, 0,
-                   [this, isDirectory](const int index) {
+  const std::string& entry = files[nav.selected];
+  const bool isDirectory = entry.back() == '/';
+  const int nameLength = static_cast<int>(isDirectory ? entry.size() - 1 : entry.size());
+  snprintf(fileNameBuffer.get(), NAME_BUFFER_SIZE, "%.*s", nameLength, entry.c_str());
+  utf8ComposeNfcInPlace(fileNameBuffer.get());
+
+  const char* fileOptions[] = {tr(STR_OPEN), tr(STR_DELETE), tr(STR_RENAME), tr(STR_FILE_SORT)};
+  const char* directoryOptions[] = {tr(STR_OPEN), tr(STR_DELETE), tr(STR_FILE_SORT)};
+  RenderLock lock(*this);
+  optionPopup.show("", fileNameBuffer.get(), isDirectory ? directoryOptions : fileOptions, isDirectory ? 3 : 4,
+                   /*currentIndex=*/0, [this, isDirectory](const int index) {
                      if (index == 0) {
                        activateSelected();
                      } else if (index == 1) {
@@ -418,6 +424,7 @@ void FileBrowserActivity::showEntryActions() {
                        sortOptionsPending = true;
                      }
                    });
+  lock.unlock();
   requestUpdate();
 }
 
@@ -523,6 +530,7 @@ void FileBrowserActivity::renameSelectedFile(const std::string& oldPath, const s
     return;
   }
 
+  sleepImageChanged(newPath.c_str());
   RECENT_BOOKS.updatePath(oldPath, newPath, oldCachePath, newCachePath);
   if (APP_STATE.openEpubPath == oldPath) {
     APP_STATE.openEpubPath = newPath;
