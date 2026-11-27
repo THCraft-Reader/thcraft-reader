@@ -90,6 +90,15 @@ if (parsedSize != fileSize) {
 
 ## `section.bin`
 
+### Version 79
+
+Combines version 78 with upstream version 77: the 49-byte header adds
+`u8 publisherFonts` after `wordSpacingPercent`, so `u32 thaiLayoutId` now
+follows `publisherFonts`. Both values take part in section-cache validation.
+Completed and partial section caches from either parent rebuild; book metadata
+and saved progress are kept. The derived partial version is `0xFE - (79 - 28)`
+= 203.
+
 ### Version 78
 
 Combines version 77 with upstream version 76: Indic text is measured as shaped
@@ -161,6 +170,25 @@ Clipping layout signatures used calculation version 2 and include `thaiLayoutId`
 
 The histories below distinguish upstream versions from Thai branch versions
 where the same version numbers described incompatible layouts.
+
+### Upstream version 77
+
+Upstream version 77 adds a `publisherFonts` byte after `wordSpacingPercent` (0 off,
+1 ignore body font, 2 all). On PSRAM boards, words and blocks whose CSS
+`font-family` names an `@font-face` font embedded in the book are laid out in that
+font; their font ids come from the family and point size, so cached pages reload
+them by id.
+
+Ignore Body Font keeps the reader font for the main body family. When no embedded
+font is declared on `html` or `body`, a bounded scan of ordinary paragraph text
+infers that family before layout, so paragraph-defined body fonts use the reader
+font from the first page.
+
+CSS cache version 20 uses defined-property bit 31 for `font-family` and appends the
+family's 32-bit hash to each style. `css_fonts.cache` lists the book's `@font-face`
+rules: a version byte (the CSS cache version), a face count, then per face the
+family hash (u32), flags (bit 0 bold, bit 1 italic), and a length-prefixed (u8)
+source path inside the EPUB.
 
 ### Upstream version 76
 
@@ -523,7 +551,7 @@ import std.core;
 
 // Approximate: omits each TextBlock's paragraphStartWord and per-word source
 // ranges, and each Page's link records.
-#define EXPECTED_VERSION 78
+#define EXPECTED_VERSION 79
 #define MAX_STRING_LENGTH 65535
 #define FOOTNOTE_NUMBER_LEN 32
 #define FOOTNOTE_HREF_LEN 256
@@ -743,6 +771,7 @@ struct SectionBin {
     bool focusReadingEnabled;
     s8 characterSpacing;
     u8 wordSpacingPercent;
+    u8 publisherFonts;
     u32 thaiLayoutId;
 
     u16 pageCount;

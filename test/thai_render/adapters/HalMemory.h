@@ -1,7 +1,10 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <initializer_list>
+#include <memory>
+#include <new>
 #include <vector>
 
 namespace probe {
@@ -23,6 +26,9 @@ inline void resetInternalHeapSamples() {
 }
 }  // namespace probe
 
+// Makes allocatePsram fail, for the PSRAM read-staging tests.
+inline bool sdFontFailPsram = false;
+
 class HalMemory {
  public:
   struct HeapStats {
@@ -42,4 +48,8 @@ class HalMemory {
   }
   static HeapStats getDefaultHeap() { return getInternal8BitHeap(); }
   static HeapStats getPsramHeap() { return {0, 0, 0, 0}; }
+  using PsramBuffer = std::unique_ptr<uint8_t[]>;
+  static PsramBuffer allocatePsram(size_t bytes) {
+    return sdFontFailPsram ? nullptr : PsramBuffer(new (std::nothrow) uint8_t[bytes]);
+  }
 };

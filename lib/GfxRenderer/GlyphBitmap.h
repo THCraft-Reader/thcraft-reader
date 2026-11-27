@@ -5,8 +5,10 @@
 
 #ifdef _MSC_VER
 #define GLYPH_ALWAYS_INLINE __forceinline
+#define GLYPH_LAMBDA_INLINE
 #else
 #define GLYPH_ALWAYS_INLINE __attribute__((always_inline)) inline
+#define GLYPH_LAMBDA_INLINE __attribute__((always_inline))
 #endif
 
 // Glyph rasterizer that resolves orientation, clipping and framebuffer
@@ -105,11 +107,20 @@ inline void planeLevels(bool twoBit, Plane plane, bool state, uint8_t& levels, b
   }
 }
 
-inline void draw(const uint8_t* bitmap, int width, int height, bool twoBit, Plane plane, bool state,
-                 const Target& target, Clip clip) {
+template <bool paired>
+inline void drawImpl(const uint8_t* bitmap, int width, int height, bool twoBit, Plane plane, bool state,
+                     const Target& target, Clip clip, uint8_t* secondBuffer) {
   uint8_t levels;
   bool clearBits;
   planeLevels(twoBit, plane, state, levels, clearBits);
+
+  const auto paintPixel = [&](int destination, uint8_t ink) GLYPH_LAMBDA_INLINE {
+    paint(target.buffer, destination, ink, levels, clearBits);
+    if constexpr (paired) {
+      const uint8_t secondLevels = twoBit && plane != Plane::BW ? 0x06 : levels;
+      paint(secondBuffer, destination, ink, secondLevels, clearBits);
+    }
+  };
 
   // Intersect with the glyph bounds, then with the panel width and the
   // buffered row band.
@@ -135,17 +146,17 @@ inline void draw(const uint8_t* bitmap, int width, int height, bool twoBit, Plan
     if (twoBit) {
       // Rows are bit-contiguous, not byte-padded. Align after any clipped prefix.
       while (remaining && (source & 3)) {
-        paint(target.buffer, destination, (bitmap[source >> 2] >> (6 - (source & 3) * 2)) & 3, levels, clearBits);
+        paintPixel(destination, (bitmap[source >> 2] >> (6 - (source & 3) * 2)) & 3);
         ++source;
         destination += stepX;
         --remaining;
       }
       while (remaining >= 4) {
         const uint8_t packed = bitmap[source >> 2];
-        paint(target.buffer, destination, packed >> 6, levels, clearBits);
-        paint(target.buffer, destination + stepX, (packed >> 4) & 3, levels, clearBits);
-        paint(target.buffer, destination + 2 * stepX, (packed >> 2) & 3, levels, clearBits);
-        paint(target.buffer, destination + 3 * stepX, packed & 3, levels, clearBits);
+        paintPixel(destination, packed >> 6);
+        paintPixel(destination + stepX, (packed >> 4) & 3);
+        paintPixel(destination + 2 * stepX, (packed >> 2) & 3);
+        paintPixel(destination + 3 * stepX, packed & 3);
         source += 4;
         destination += 4 * stepX;
         remaining -= 4;
@@ -155,11 +166,22 @@ inline void draw(const uint8_t* bitmap, int width, int height, bool twoBit, Plan
     while (remaining--) {
       const uint8_t ink = twoBit ? ((bitmap[source >> 2] >> (6 - (source & 3) * 2)) & 3)
                                  : ((bitmap[source >> 3] >> (7 - (source & 7))) & 1);
-      paint(target.buffer, destination, ink, levels, clearBits);
+      paintPixel(destination, ink);
       ++source;
       destination += stepX;
     }
   }
+}
+
+inline void draw(const uint8_t* bitmap, int width, int height, bool twoBit, Plane plane, bool state,
+                 const Target& target, Clip clip) {
+  drawImpl<false>(bitmap, width, height, twoBit, plane, state, target, clip, nullptr);
+}
+
+// Identical geometry and clipping for both planes; decode each source pixel once.
+inline void drawGrayPair(const uint8_t* bitmap, int width, int height, bool twoBit, bool absolute, bool state,
+                         const Target& lsb, uint8_t* msb, Clip clip) {
+  drawImpl<true>(bitmap, width, height, twoBit, absolute ? Plane::BW : Plane::GrayLSB, state, lsb, clip, msb);
 }
 
 // Width a glyph paints at the given weight (see drawWeighted()).
@@ -239,6 +261,16 @@ inline void drawWeighted(const uint8_t* bitmap, int width, int height, bool twoB
   }
 }
 
+// drawWeighted() into both gray planes, with the same plane rules as drawGrayPair().
+inline void drawWeightedGrayPair(const uint8_t* bitmap, int width, int height, bool twoBit, bool absolute, bool state,
+                                 const Target& lsb, uint8_t* msb, Clip clip, int weight) {
+  Target msbTarget = lsb;
+  msbTarget.buffer = msb;
+  drawWeighted(bitmap, width, height, twoBit, absolute ? Plane::BW : Plane::GrayLSB, state, lsb, clip, weight);
+  drawWeighted(bitmap, width, height, twoBit, absolute ? Plane::BW : Plane::GrayMSB, state, msbTarget, clip, weight);
+}
+
 }  // namespace glyphBitmap
 
 #undef GLYPH_ALWAYS_INLINE
+#undef GLYPH_LAMBDA_INLINE
