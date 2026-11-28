@@ -38,6 +38,8 @@ bool UITheme::hasCoverGridHome() { return SETTINGS.uiTheme == CrossPointSettings
 
 bool UITheme::hasThcraftHome() { return SETTINGS.uiTheme == CrossPointSettings::THCRAFT; }
 
+bool UITheme::hasSakuraHome() { return SETTINGS.uiTheme == CrossPointSettings::SAKURA; }
+
 void UITheme::drawCoverGridHome(CoverGridHomeUi& home) { home.renderUi(); }
 
 void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
@@ -51,8 +53,9 @@ void UITheme::setTheme(CrossPointSettings::UI_THEME type) {
       currentMetrics = &BaseMetrics::values;
       break;
     case CrossPointSettings::UI_THEME::COVER_GRID:
+    case CrossPointSettings::UI_THEME::SAKURA:
     case CrossPointSettings::UI_THEME::LYRA: {
-      // The cover home owns its screen-lifetime UI state; other screens retain Lyra styling.
+      // The cover and Sakura homes own their screens; other screens retain Lyra styling.
       auto theme = makeUniqueNoThrow<LyraTheme>();
       if (!theme) {
         LOG_ERR("UI", "OOM: Lyra theme");

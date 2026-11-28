@@ -25,6 +25,7 @@
 #include "home/FileBrowserActivity.h"
 #include "home/HomeActivity.h"
 #include "home/ReadingStatsActivity.h"
+#include "home/SakuraHomeActivity.h"
 #include "home/ThcraftHomeActivity.h"
 #include "library/LibraryListActivity.h"
 #include "network/CrossPointWebServerActivity.h"
@@ -404,6 +405,14 @@ void ActivityManager::goHome(HomeMenuItem initialMenuItem, bool cleanInitialRefr
   // EEGO A4: after a gray reader page, a fast refresh leaves the page ghosting
   // in Home's dithered areas.
   if (BoardConfig::isEegoA4() && isReaderActivity()) cleanInitialRefresh = true;
+  if (UITheme::hasSakuraHome() && SakuraHomeActivity::fitsScreen(renderer)) {
+    auto home = makeUniqueNoThrow<SakuraHomeActivity>(renderer, mappedInput, initialMenuItem, cleanInitialRefresh);
+    if (home) {
+      replaceActivity(std::move(home));
+      return;
+    }
+    LOG_ERR("ACT", "OOM: Sakura home, using the default home");
+  }
   if (UITheme::hasThcraftHome()) {
     auto home = makeUniqueNoThrow<ThcraftHomeActivity>(renderer, mappedInput, initialMenuItem, cleanInitialRefresh);
     if (home) {

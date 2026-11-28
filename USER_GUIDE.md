@@ -264,6 +264,7 @@ Settings are grouped into **System**, **Display**, **Reader**, **Controls**, **L
   - "Lyra Extended" - Lyra, but displays 3 books instead of 1 on the **[Home Screen](#31-home-screen)**
   - "RoundedRaff" - A rounded theme with additional visual styling
   - "THCraft" - A home screen with the current book's progress, three recent books, two widgets and an icon bar, plus reading statistics. It adds the **Home Widget (Left/Right)**, **Daily Reading Goal (min)** and **Left/Right Widget Image** settings. See [THCraft home screen](docs/thcraft-home.md).
+  - "Sakura" - A picture home screen with seven signs. Sakura looks at the sign you select. It needs pictures on the SD card, from the `themepacks/sakura` folder in this repository. See [Sakura home screen](docs/sakura-home.md).
 
 - **UI Font**: Choose the font used for menus, library titles, and other interface text. See [Menu Fonts](docs/sd-card-fonts.md#menu-fonts) for supported files and sizes.
 

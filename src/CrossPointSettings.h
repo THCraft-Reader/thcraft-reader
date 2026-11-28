@@ -208,6 +208,7 @@ class CrossPointSettings : public PersistableStore<CrossPointSettings> {
     ROUNDEDRAFF = 3,
     COVER_GRID = 4,
     THCRAFT = 5,  // fork-only; keep this value on upstream merges
+    SAKURA = 6,   // fork-only; keep this value on upstream merges
     UI_THEME_COUNT
   };
 

@@ -293,7 +293,8 @@ inline constexpr ThemeOption THEME_OPTIONS[] = {{StrId::STR_THEME_CLASSIC, Cross
                                                 {StrId::STR_THEME_LYRA_EXTENDED, CrossPointSettings::LYRA_3_COVERS},
                                                 {StrId::STR_THEME_ROUNDEDRAFF, CrossPointSettings::ROUNDEDRAFF},
                                                 {StrId::STR_THEME_COVER_GRID, CrossPointSettings::COVER_GRID},
-                                                {StrId::STR_THEME_THCRAFT, CrossPointSettings::THCRAFT}};
+                                                {StrId::STR_THEME_THCRAFT, CrossPointSettings::THCRAFT},
+                                                {StrId::STR_THEME_SAKURA, CrossPointSettings::SAKURA}};
 
 inline bool themeOptionShown(const ThemeOption& option) {
   return option.value != CrossPointSettings::COVER_GRID || UITheme::supportsCoverGrid();
