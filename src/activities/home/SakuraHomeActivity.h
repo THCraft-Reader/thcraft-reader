@@ -22,7 +22,7 @@ class SakuraHomeActivity final : public Activity, private UiAppHost {
   SakuraHomeActivity(GfxRenderer& renderer, MappedInputManager& mappedInput, HomeMenuItem initialMenuItem,
                      bool cleanInitialRefresh);
 
-  // The pictures are 480x800 portrait, or 460x768 for the EEGO A4; smaller
+  // The pictures are 480x800 portrait, or 552x768 for the EEGO A4; smaller
   // panels use the default home.
   static bool fitsScreen(const GfxRenderer& renderer);
 
@@ -54,8 +54,7 @@ class SakuraHomeActivity final : public Activity, private UiAppHost {
   std::array<int, SIGN_COUNT> labelFonts{};
   std::string resumePath;  // Empty without a book to resume.
   std::string tagline;     // Shortened to leave room for the clock.
-  int artHeight = 800;     // Height of the picture set this screen uses.
-  const char* artDir;      // Its folder; the 480x800 set until onEnter() picks one.
+  int artSetIndex = 0;     // Picture set in use, an index into ART_SETS.
   int focus = 0;
   int petalFrame = 0;
   int pendingTouch = -1;

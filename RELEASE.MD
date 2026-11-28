@@ -114,8 +114,8 @@ do not infer coverage from a family name or an older release's reports.
 ```text
 themes/sakura/<pose>-<frame>.bmp
 themes/sakura/night/<pose>-<frame>.bmp
-themes/sakura/768/<pose>-<frame>.bmp
-themes/sakura/768/night/<pose>-<frame>.bmp
+themes/sakura/552/<pose>-<frame>.bmp
+themes/sakura/552/night/<pose>-<frame>.bmp
 ```
 
 Each of the four folders has 24 pictures. Every package gets the same ZIP; the

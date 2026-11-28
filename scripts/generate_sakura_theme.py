@@ -9,9 +9,9 @@ against the background.
 Resampling and dithering can differ between Pillow versions, so rebuilding
 with another version may change every file. Built with Pillow 12.2.
 
-All positions below are for the 480x800 set. Each set in SIZES is the same
-picture scaled to a shorter screen, with every position scaled by
-height / 800 (rounded down), as SakuraHomeActivity.cpp does.
+All positions below are for the 480x800 set. Each Layout in SETS places the
+picture on one screen size: scaled, with the header band at row header_y and
+the room below it, as SakuraHomeActivity.cpp does.
 
 Each set also has a night folder for Night mode: the room is dark with light
 lines and only Sakura, the cat and the lamp stay lit. The device inverts the whole home
@@ -30,9 +30,54 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "themepacks/sakura/source"
 OUTPUT = ROOT / "themepacks/sakura/sd/themes/sakura"
 WIDTH, HEIGHT = 480, 800
-# Picture heights and their folders under OUTPUT. Keep in sync with ART_SETS
-# in SakuraHomeActivity.cpp. 768 is for the 552x768 EEGO A4.
-SIZES = [(800, ""), (768, "768")]
+# Rows 0 to HEADER_BAND hold the header box and the room's top frame line.
+HEADER_BAND = 87
+
+
+class Layout:
+    """Where a 480x800 position lands in one picture set.
+
+    Lengths scale by num / den, rounded down. The header band goes to row
+    header_y and the room continues from 480x800 row room_top just below it,
+    so a set can leave out the top of the room. Keep in sync with ART_SETS in
+    SakuraHomeActivity.cpp.
+    """
+
+    def __init__(self, width, height, num, den, header_y, room_top, folder):
+        self.width, self.height, self.num, self.den = width, height, num, den
+        self.header_y, self.room_top, self.folder = header_y, room_top, folder
+        self.room_y = header_y + self.size(HEADER_BAND)
+        if self.size(WIDTH) != width:
+            raise SystemExit(f"{folder}: {WIDTH} scaled is {self.size(WIDTH)}, not {width}")
+
+    def size(self, value):
+        return value * self.num // self.den
+
+    def y(self, value):
+        """Row of a 480x800 row in the room."""
+        return self.room_y + self.size(value - self.room_top)
+
+    def box(self, box):
+        x, y, w, h = box
+        return self.size(x), self.y(y), self.size(w), self.size(h)
+
+    def compose(self, image):
+        """The set's gray screen from a full picture of any size."""
+        full = image.resize((self.width, self.size(HEIGHT)), Image.Resampling.LANCZOS)
+        screen = Image.new("L", (self.width, self.height), 255)
+        screen.paste(full.crop((0, 0, self.width, self.size(HEADER_BAND))), (0, self.header_y))
+        top = self.size(self.room_top)
+        screen.paste(full.crop((0, top, self.width, top + self.height - self.room_y)), (0, self.room_y))
+        return screen
+
+
+SETS = [
+    Layout(480, 800, 1, 1, 0, HEADER_BAND, ""),
+    # EEGO A4, 552x768: full width, 15% larger. The bezel hides 24 rows at the
+    # top; a header band at row 20 puts the header box at row 26. The room
+    # starts lower to fit.
+    Layout(552, 768, 23, 20, 20, 174, "552"),
+]
 # Night pictures are in this folder inside each set's folder. Keep in sync
 # with NIGHT_FOLDER in SakuraHomeActivity.cpp.
 NIGHT_FOLDER = "night"
@@ -216,11 +261,6 @@ def turn_head(image, scale, dx, dy, degrees):
     return out
 
 
-def fit(value, height):
-    """A 480x800 position or length on the set `height` pixels tall."""
-    return value * height // HEIGHT
-
-
 def load_petals(box_width, box_height):
     """Petal frames as (image, mask) fitted to the box; the mask covers whole petals."""
     sheet = load_gray("petals.webp")
@@ -248,25 +288,24 @@ def load_petals(box_width, box_height):
     return result
 
 
-def night_tone(screen, height):
+def night_tone(screen, layout):
     """Night version of a gray screen: dark room, lit Sakura, cat and lamp."""
-    width = screen.width
+    width, height = screen.size
     lut = [round(255 * max(0.0, min(1.0, (NIGHT_PAPER - v) / (NIGHT_PAPER - NIGHT_INK))) ** NIGHT_GAMMA)
            for v in range(256)]
     dark = screen.point(lut)
     lit = Image.new("L", (width, height), 0)
     draw = ImageDraw.Draw(lit)
     for x, y, rx, ry in NIGHT_LIGHTS:
-        x, y, rx, ry = (fit(v, height) for v in (x, y, rx, ry))
+        x, y, rx, ry = layout.size(x), layout.y(y), layout.size(rx), layout.size(ry)
         draw.ellipse((x - rx, y - ry, x + rx, y + ry), fill=255)
-    lit = lit.filter(ImageFilter.GaussianBlur(fit(NIGHT_GLOW, height)))
+    lit = lit.filter(ImageFilter.GaussianBlur(layout.size(NIGHT_GLOW)))
     frames = Image.new("L", (width, height), 255)
     draw = ImageDraw.Draw(frames)
-    draw.rectangle((0, 0, width, fit(NIGHT_HEADER_BOTTOM, height)), fill=0)
+    draw.rectangle((0, 0, width, layout.header_y + layout.size(NIGHT_HEADER_BOTTOM)), fill=0)
     for x, y, w, h in SIGNS:
         m, top = NIGHT_SIGN_MARGIN, NIGHT_SIGN_TOP
-        draw.rectangle((fit(x - m, height), fit(y - top, height), fit(x + w + m, height), fit(y + h + m, height)),
-                       fill=0)
+        draw.rectangle((layout.size(x - m), layout.y(y - top), layout.size(x + w + m), layout.y(y + h + m)), fill=0)
     lit = ImageChops.multiply(lit, frames.filter(ImageFilter.GaussianBlur(4)))
     return Image.composite(screen, dark, lit)
 
@@ -282,9 +321,11 @@ def check_head_clear_of_signs():
             raise SystemExit(f"head movement reaches sign {i}; shrink HEAD or HEAD_FADE")
 
 
-def check_signs(screen, height):
+def check_signs(screen, layout):
     for i, sign in enumerate(SIGNS):
-        x, y, w, h = (fit(v, height) for v in sign)
+        if sign[1] - NIGHT_SIGN_TOP < layout.room_top or layout.y(sign[1] + sign[3]) + SIGN_MARGIN > layout.height:
+            raise SystemExit(f"sign {i} does not fit in the {layout.folder or 'main'} set")
+        x, y, w, h = layout.box(sign)
         found = flood_bounds(screen, (x + w // 2, y + h // 2))
         expected = (x, y, x + w - 1, y + h - 1)
         if any(abs(a - b) > SIGN_TOLERANCE for a, b in zip(found, expected)):
@@ -304,29 +345,33 @@ def main():
 
     eyes = load_eyes()
     heads = {pose: turn_head(place_eyes(background, lenses, eyes[pose]), scale, *POSES[pose]) for pose in POSES}
-    for height, folder in SIZES:
-        write_set(background, heads, height, OUTPUT / folder, night=False)
-        write_set(background, heads, height, OUTPUT / folder / NIGHT_FOLDER, night=True)
+    for layout in SETS:
+        write_set(heads, layout, OUTPUT / layout.folder, night=False)
+        write_set(heads, layout, OUTPUT / layout.folder / NIGHT_FOLDER, night=True)
 
 
-def write_set(background, heads, height, output, night):
-    width = fit(WIDTH, height)
-    check_signs(background.resize((width, height), Image.Resampling.LANCZOS), height)
-    petal_x, petal_y, petal_width, petal_height = (fit(v, height) for v in PETAL_BOX)
+def write_set(heads, layout, output, night):
+    width, height = layout.width, layout.height
+    check_signs(layout.compose(heads["center"]), layout)
+    petal_x, petal_y, petal_width, petal_height = layout.box(PETAL_BOX)
     petals = load_petals(petal_width, petal_height)
+    if petal_y < layout.room_y:  # Keep petals out of the header band.
+        for _, mask in petals:
+            ImageDraw.Draw(mask).rectangle((0, 0, mask.width, layout.room_y - petal_y - 1), fill=0)
 
     def dithered(pose):
-        screen = heads[pose].resize((width, height), Image.Resampling.LANCZOS)
+        screen = layout.compose(heads[pose])
         if night:
-            screen = night_tone(screen, height)
-        screen.paste(0 if night else 255, (0, fit(HINTS_TOP, height), width, height))
+            screen = night_tone(screen, layout)
+        if layout.y(HINTS_TOP) < height:
+            screen.paste(0 if night else 255, (0, layout.y(HINTS_TOP), width, height))
         return screen.convert("1", dither=Image.Dither.FLOYDSTEINBERG)
 
     # Dithering spreads every change down and right, so each pose keeps the
     # center pose's pixels outside the head; only the head and petals change
     # between pictures, which keeps the rest of the screen from flickering.
     base = dithered("center")
-    cx, cy, rx, ry = (fit(v, height) for v in HEAD)
+    cx, cy, rx, ry = layout.size(HEAD[0]), layout.y(HEAD[1]), layout.size(HEAD[2]), layout.size(HEAD[3])
     reach = 1 + HEAD_FADE
     head_mask = Image.new("1", (width, height), 0)
     ImageDraw.Draw(head_mask).ellipse((cx - rx * reach - 1, cy - ry * reach - 1,

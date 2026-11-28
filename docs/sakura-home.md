@@ -21,21 +21,24 @@ signs are black with white text, and the focused sign turns white.
 
 The pictures are not part of the firmware. Copy the `themes` folder from
 `themepacks/sakura/sd/` to the root of the SD card, so that the files are in
-`/themes/sakura/` (about 4.5 MB). The folder holds 24 pictures at 480 × 800
-and, in `/themes/sakura/768/`, the same 24 pictures at 460 × 768 for the
-EEGO A4. Each of these folders has a `night` folder with the Night mode
-pictures. When you update the firmware, copy the `themes` folder again, because
-newer firmware can need new pictures.
+`/themes/sakura/` (about 5 MB). The folder holds 24 pictures at 480 × 800
+and, in `/themes/sakura/552/`, 24 pictures at 552 × 768 for the EEGO A4.
+Each of these folders has a `night` folder with the Night mode pictures. When
+you update the firmware, copy the `themes` folder again, because newer
+firmware can need new pictures. You can delete an old `/themes/sakura/768/`
+folder; the firmware no longer uses it.
 
 Without the pictures, home shows the sign outlines and the message **Copy the
 Sakura pictures to /themes/sakura on the SD card**. The signs still work.
 
-Home is always shown in portrait. Sakura uses the larger pictures on screens at
-least 480 pixels wide and 792 pixels tall (for example X4, X4 C, X4 Pro, X3,
-Metalio E-INK 4 and OnePage), and the smaller ones on screens at least
-460 × 760 (EEGO A4). On the 792-pixel X3 the blank strip at the bottom is a
-little shorter. On larger screens the picture is centered. On smaller screens
-home uses the default layout, and the Sakura setting has no effect.
+Home is always shown in portrait. Sakura uses the 480 × 800 pictures on
+screens at least 480 pixels wide and 792 pixels tall (for example X4, X4 C,
+X4 Pro, X3, Metalio E-INK 4 and OnePage), and the EEGO A4 pictures on screens
+at least 552 × 760. The EEGO A4 pictures fill the whole width: the picture is
+15% larger, and the top of the room, above the signs, is left out. On the
+792-pixel X3 the blank strip at the bottom is a little shorter. On larger
+screens the picture is centered. On smaller screens home uses the default
+layout, and the Sakura setting has no effect.
 
 ## Signs
 
@@ -88,8 +91,8 @@ The script puts the eyes into the lenses, tilts the head a few pixels toward
 each sign, adds each petal frame over the window and converts the results to
 1-bit BMP files, once for each picture size. It then makes the night
 pictures: the room is darkened outside the areas set by `NIGHT_LIGHTS`, and
-each file is inverted because the device inverts the whole home in Night mode. It stops with an error when a
-sign is not where the firmware expects it. If you move the signs, update
-`SIGNS` in the script and in `src/activities/home/SakuraHomeActivity.cpp`. To
-add a picture size, update `SIZES` in the script and `ART_SETS` in the same
-C++ file.
+each file is inverted because the device inverts the whole home in Night mode.
+It stops with an error when a sign is not where the firmware expects it, or
+does not fit in a picture size. If you move the signs, update `SIGNS` in the
+script and in `src/activities/home/SakuraHomeActivity.cpp`. To add a picture
+size, update `SETS` in the script and `ART_SETS` in the same C++ file.

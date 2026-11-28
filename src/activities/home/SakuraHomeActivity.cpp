@@ -27,21 +27,43 @@ namespace fui = freeink::ui;
 namespace {
 
 constexpr fui::ActionId TOUCH_ACTION = 1;
-// Positions below are for the 480x800 pictures. A smaller set is the same
-// picture scaled to a shorter screen, so they scale by height / 800.
-constexpr int ART_WIDTH = 480;
-constexpr int ART_HEIGHT = 800;
 // A screen up to this much shorter (the 528x792 X3) loses rows from the
-// picture's blank bottom strip, where the button hints go.
+// bottom of the picture: the 480x800 set's blank button hint strip.
 constexpr int ART_MAX_CROP = 8;
+// Rows 0 to HEADER_BAND of the 480x800 picture hold the header box and the
+// room's top frame line.
+constexpr int HEADER_BAND = 87;
 
-struct ArtSet {
-  int16_t height;
-  const char* dir;
+struct Box {
+  int16_t x, y, width, height;
 };
-// Picture sets on the SD card, largest first. Keep in sync with SIZES in
-// scripts/generate_sakura_theme.py. 768 is for the 552x768 EEGO A4.
-constexpr ArtSet ART_SETS[] = {{800, "/themes/sakura"}, {768, "/themes/sakura/768"}};
+
+// One picture set. Positions below are for the 480x800 set; another set
+// scales them by num / den, puts the header band at row headerY and shows the
+// room from 480x800 row roomTop just below it. Keep in sync with SETS in
+// scripts/generate_sakura_theme.py.
+struct ArtSet {
+  int16_t width, height;
+  int16_t num, den;
+  int16_t headerY, roomTop;
+  const char* dir;
+
+  constexpr int size(const int value) const { return value * num / den; }
+  Rect header(const Box& b, const int originX, const int originY) const {
+    return Rect{originX + size(b.x), originY + headerY + size(b.y), size(b.width), size(b.height)};
+  }
+  Rect room(const Box& b, const int originX, const int originY) const {
+    return Rect{originX + size(b.x), originY + headerY + size(HEADER_BAND) + size(b.y - roomTop), size(b.width),
+                size(b.height)};
+  }
+};
+// Picture sets on the SD card; artSetFor() uses the first that fits. The
+// 552x768 EEGO A4 set is 15% larger to fill the width and leaves out the top
+// of the room.
+constexpr ArtSet ART_SETS[] = {{480, 800, 1, 1, 0, HEADER_BAND, "/themes/sakura"},
+                               {552, 768, 23, 20, 20, 174, "/themes/sakura/552"}};
+static_assert(ART_SETS[0].size(480) == ART_SETS[0].width && ART_SETS[1].size(480) == ART_SETS[1].width,
+              "a set's width must be 480 scaled");
 // Night mode pictures, in this folder inside each set's folder. Keep in sync
 // with NIGHT_FOLDER in the script.
 constexpr char NIGHT_FOLDER[] = "/night";
@@ -52,10 +74,6 @@ constexpr unsigned long TAP_LOOK_MS = 300;
 constexpr int LABEL_PADDING = 4;
 constexpr int FOCUS_INSET = 3;
 constexpr int FOCUS_RADIUS = 6;
-
-struct Box {
-  int16_t x, y, width, height;
-};
 
 // Inner white area of each sign in the picture, in Sign order. Keep in sync
 // with SIGNS in scripts/generate_sakura_theme.py, which checks them.
@@ -77,24 +95,14 @@ constexpr int8_t DOWN[] = {2, 3, 4, 6, 4, 5, 6};
 static_assert(sizeof(SIGNS) / sizeof(SIGNS[0]) == 7 && sizeof(POSES) / sizeof(POSES[0]) == 7 && sizeof(UP) == 7 &&
               sizeof(DOWN) == 7);
 
-// A 480x800 position or length on pictures `height` pixels tall.
-int fit(const int value, const int height) { return value * height / ART_HEIGHT; }
-
-Rect at(const Box& box, const int originX, const int originY, const int height) {
-  return Rect{originX + fit(box.x, height), originY + fit(box.y, height), fit(box.width, height),
-              fit(box.height, height)};
-}
-
 fui::Rect toFui(const Rect& r) {
   return fui::Rect{static_cast<int16_t>(r.x), static_cast<int16_t>(r.y), static_cast<int16_t>(r.width),
                    static_cast<int16_t>(r.height)};
 }
 
-int originX(const GfxRenderer& renderer, const int height) {
-  return (renderer.getScreenWidth() - fit(ART_WIDTH, height)) / 2;
-}
-int originY(const GfxRenderer& renderer, const int height) {
-  return std::max(0, (renderer.getScreenHeight() - height) / 2);
+int originX(const GfxRenderer& renderer, const ArtSet& art) { return (renderer.getScreenWidth() - art.width) / 2; }
+int originY(const GfxRenderer& renderer, const ArtSet& art) {
+  return std::max(0, (renderer.getScreenHeight() - art.height) / 2);
 }
 
 // The largest picture set the panel can show, or nullptr. Home is always
@@ -103,7 +111,7 @@ const ArtSet* artSetFor(const GfxRenderer& renderer) {
   const int width = std::min(renderer.getDisplayWidth(), renderer.getDisplayHeight());
   const int height = std::max(renderer.getDisplayWidth(), renderer.getDisplayHeight());
   for (const ArtSet& set : ART_SETS) {
-    if (width >= fit(ART_WIDTH, set.height) && height >= set.height - ART_MAX_CROP) return &set;
+    if (width >= set.width && height >= set.height - ART_MAX_CROP) return &set;
   }
   return nullptr;
 }
@@ -114,7 +122,6 @@ SakuraHomeActivity::SakuraHomeActivity(GfxRenderer& renderer, MappedInputManager
                                        const HomeMenuItem initialMenuItem, const bool cleanInitialRefresh)
     : Activity("Home", renderer, mappedInput),
       UiAppHost(renderer),
-      artDir(ART_SETS[0].dir),
       initialMenuItem(initialMenuItem),
       cleanInitialRefresh(cleanInitialRefresh) {}
 
@@ -124,8 +131,8 @@ void SakuraHomeActivity::onEnter() {
   Activity::onEnter();
   // goHome() checked fitsScreen(), so a set always fits here.
   const ArtSet* set = artSetFor(renderer);
-  artHeight = set ? set->height : ART_HEIGHT;
-  artDir = set ? set->dir : ART_SETS[0].dir;
+  artSetIndex = set ? static_cast<int>(set - ART_SETS) : 0;
+  const ArtSet& art = ART_SETS[artSetIndex];
   firstRenderDone.store(false, std::memory_order_relaxed);
   hasPlugins = SETTINGS.pluginsEnabled != 0;
   hasOpdsServers = OPDS_STORE.hasServers();
@@ -138,7 +145,7 @@ void SakuraHomeActivity::onEnter() {
   for (int i = 0; i < SIGN_COUNT; ++i) {
     // The larger font when the label fits, else the smaller one, shortened if still too wide.
     const char* label = signLabel(static_cast<Sign>(i));
-    const int maxWidth = fit(SIGNS[i].width, artHeight) - 2 * LABEL_PADDING;
+    const int maxWidth = art.size(SIGNS[i].width) - 2 * LABEL_PADDING;
     labelFonts[i] =
         renderer.getTextWidth(UI_12_FONT_ID, label, EpdFontFamily::BOLD) <= maxWidth ? UI_12_FONT_ID : UI_10_FONT_ID;
     labels[i] = renderer.truncatedText(labelFonts[i], label, maxWidth, EpdFontFamily::BOLD);
@@ -151,7 +158,7 @@ void SakuraHomeActivity::onEnter() {
                                         renderer.getTextWidth(bigFont, "00:00 PM", EpdFontFamily::BOLD))
                              : renderer.getTextWidth(bigFont, "00:00", EpdFontFamily::BOLD);
   tagline = renderer.truncatedText(SMALL_FONT_ID, tr(STR_THCRAFT_TAGLINE),
-                                   (fit(HEADER.width, artHeight) - clockWidth) / 2 - HEADER_GAP);
+                                   (art.size(HEADER.width) - clockWidth) / 2 - HEADER_GAP);
   applyInitialFocus();
   petalFrame = 0;
   tapped.store(-1, std::memory_order_relaxed);
@@ -269,10 +276,11 @@ void SakuraHomeActivity::screenFn(UiScreen& screen, void* user) {
   // Only touch targets: the visuals are drawn with GfxRenderer before renderUi().
   auto& self = *static_cast<SakuraHomeActivity*>(user);
   auto& frame = screen.frame();
-  const int x = originX(self.renderer, self.artHeight);
-  const int y = originY(self.renderer, self.artHeight);
+  const ArtSet& art = ART_SETS[self.artSetIndex];
+  const int x = originX(self.renderer, art);
+  const int y = originY(self.renderer, art);
   for (int i = 0; i < SIGN_COUNT; ++i) {
-    frame.hit(toFui(at(SIGNS[i], x, y, self.artHeight)), TOUCH_ACTION, static_cast<int16_t>(i), fui::InputTouch);
+    frame.hit(toFui(art.room(SIGNS[i], x, y)), TOUCH_ACTION, static_cast<int16_t>(i), fui::InputTouch);
   }
 }
 
@@ -325,18 +333,19 @@ bool SakuraHomeActivity::drawPicture(const int x, const int y, const int lookAt)
   // inverted, which also keeps their black pixels, and draw time, low.
   const char* night = display.isInverted() ? NIGHT_FOLDER : "";
   char path[56];
-  snprintf(path, sizeof(path), "%s%s/%s-%d.bmp", artDir, night, pose, petalFrame);
+  const ArtSet& art = ART_SETS[artSetIndex];
+  snprintf(path, sizeof(path), "%s%s/%s-%d.bmp", art.dir, night, pose, petalFrame);
   HalFile file;
   if (!Storage.openFileForRead("SAKURA", path, file)) return false;
   bool drawn = false;
   Bitmap bitmap(file);
-  const int width = fit(ART_WIDTH, artHeight);
-  if (bitmap.parseHeaders() == BmpReaderError::Ok && bitmap.getWidth() == width && bitmap.getHeight() == artHeight) {
-    drawn = renderer.drawBitmap(bitmap, x, y, width, artHeight);
+  if (bitmap.parseHeaders() == BmpReaderError::Ok && bitmap.getWidth() == art.width &&
+      bitmap.getHeight() == art.height) {
+    drawn = renderer.drawBitmap(bitmap, x, y, art.width, art.height);
     // drawBitmap keeps a picture's colors in Night mode by flipping its area.
     // The picture is the whole screen and the header and signs go on top, so
     // flip it back: the home then follows Night mode like other screens.
-    if (drawn) renderer.preserveImagePolarity(x, y, width, artHeight);
+    if (drawn) renderer.preserveImagePolarity(x, y, art.width, art.height);
   }
   file.close();
   if (!drawn) LOG_ERR("SAKURA", "Cannot draw %s", path);
@@ -374,8 +383,9 @@ void SakuraHomeActivity::drawHeader(const Rect h, const struct tm* local) const 
 }
 
 void SakuraHomeActivity::drawSigns(const int x, const int y, const bool pictureDrawn, const int lookAt) const {
+  const ArtSet& art = ART_SETS[artSetIndex];
   for (int i = 0; i < SIGN_COUNT; ++i) {
-    const Rect sign = at(SIGNS[i], x, y, artHeight);
+    const Rect sign = art.room(SIGNS[i], x, y);
     if (!pictureDrawn) renderer.drawRoundedRect(sign.x, sign.y, sign.width, sign.height, 1, FOCUS_RADIUS, true);
     const bool focused = i == lookAt;
     if (focused) {
@@ -387,22 +397,22 @@ void SakuraHomeActivity::drawSigns(const int x, const int y, const bool pictureD
                               !focused, EpdFontFamily::BOLD);
   }
   if (!pictureDrawn) {
-    UITheme::drawCenteredWrappedText(renderer, at(MESSAGE, x, y, artHeight), UI_10_FONT_ID, tr(STR_SAKURA_ART_MISSING),
-                                     3);
+    UITheme::drawCenteredWrappedText(renderer, art.room(MESSAGE, x, y), UI_10_FONT_ID, tr(STR_SAKURA_ART_MISSING), 3);
   }
 }
 
 void SakuraHomeActivity::render(RenderLock&&) {
   const unsigned long started = millis();
   renderer.clearScreen();
-  const int x = originX(renderer, artHeight);
-  const int y = originY(renderer, artHeight);
+  const ArtSet& art = ART_SETS[artSetIndex];
+  const int x = originX(renderer, art);
+  const int y = originY(renderer, art);
   // Touch boards show no cursor, only the sign just tapped.
   const int tap = tapped.load(std::memory_order_acquire);
   const int lookAt = tap >= 0 ? tap : BoardConfig::hasTouch() ? -1 : focus;
   const bool pictureDrawn = drawPicture(x, y, lookAt);
   struct tm now{};
-  Rect header = at(HEADER, x, y, artHeight);
+  Rect header = art.header(HEADER, x, y);
   // Keep the header below a bezel that hides the top rows (24 on the EEGO A4).
   int hiddenTop = 0, right = 0, bottom = 0, left = 0;
   renderer.getOrientedViewableTRBL(&hiddenTop, &right, &bottom, &left);
