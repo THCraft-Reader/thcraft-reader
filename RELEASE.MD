@@ -7,7 +7,8 @@ Release/x4pro-thai/
 ├── firmware.bin
 ├── firmware.factory.bin
 ├── SHA256SUMS
-└── THCraft-Thai-Fonts.zip
+├── THCraft-Thai-Fonts.zip
+└── Sakura-Theme.zip
 ```
 
 Select the production target with `RELEASE_TARGET` before running the build block:
@@ -18,9 +19,11 @@ Select the production target with `RELEASE_TARGET` before running the build bloc
 | X4 Classic | `x4classic-thai` | `x4c-gh_release` |
 | X4 | `x4-thai` | `gh_release` |
 | X3 | `x3-thai` | `gh_release` |
+| EEGO A4 | `eego_a4-thai` | `eego_a4-gh_release` |
+| Metalio E-Ink 4 | `metalio_eink4-thai` | `metalio_eink4-gh_release` |
 
 For example, `export RELEASE_TARGET=x4classic-thai` selects X4 Classic.
-Each output directory contains the same four filenames shown above. X4 and X3
+Each output directory contains the same five filenames shown above. X4 and X3
 use the same firmware; their package binaries must match byte-for-byte.
 
 Use **`Release` (singular)** for new output. Leave historical packages under
@@ -103,14 +106,33 @@ Firmware derives Thai placement from native glyph metrics. No `.cpshape` files
 are needed. Glyph coverage is whatever the library's converted files contain;
 do not infer coverage from a family name or an older release's reports.
 
+## Theme archive contract
+
+`Sakura-Theme.zip` holds the 96 Sakura home pictures from
+`themepacks/sakura/sd/`, with this installation layout:
+
+```text
+themes/sakura/<pose>-<frame>.bmp
+themes/sakura/night/<pose>-<frame>.bmp
+themes/sakura/768/<pose>-<frame>.bmp
+themes/sakura/768/night/<pose>-<frame>.bmp
+```
+
+Each of the four folders has 24 pictures. Every package gets the same ZIP; the
+firmware picks the size that fits the screen, and the `night` folder in Night
+mode. Only `.bmp` files are included. The workflow does not regenerate the
+pictures. If the art or `scripts/generate_sakura_theme.py` changed, run the
+script and commit its output first. See `docs/sakura-home.md`.
+
 ## Build and package
 
-Run this entire block from the repository root. It validates `fontpacks/`,
-creates a fresh font ZIP, compiles the selected production firmware, and writes
-fresh SHA-256 checksums. A failed build or invalid font library stops packaging;
-no stale binaries are copied after a failed build. Existing copies of the four
-release files are replaced; unrelated destination files cause an error rather
-than being deleted.
+Run this entire block from the repository root. It validates `fontpacks/` and
+the Sakura pictures, creates fresh font and theme ZIPs, compiles the selected
+production firmware, and writes fresh SHA-256 checksums. A failed build, an
+invalid font library or a missing Sakura picture stops packaging; no stale
+binaries are copied after a failed build. Existing copies of the five release
+files are replaced; unrelated destination files cause an error rather than
+being deleted.
 
 ```bash
 python3 - <<'PY'
@@ -132,6 +154,8 @@ environments = {
     "x4classic-thai": "x4c-gh_release",
     "x4-thai": "gh_release",
     "x3-thai": "gh_release",
+    "eego_a4-thai": "eego_a4-gh_release",
+    "metalio_eink4-thai": "metalio_eink4-gh_release",
 }
 if target not in environments:
     raise SystemExit(f"Unknown RELEASE_TARGET: {target}")
@@ -139,7 +163,8 @@ environment = environments[target]
 build = root / ".pio" / "build" / environment
 output = root / "Release" / target
 font_root = root / "fontpacks"
-artifacts = ("firmware.bin", "firmware.factory.bin", "THCraft-Thai-Fonts.zip")
+theme_root = root / "themepacks" / "sakura" / "sd"
+artifacts = ("firmware.bin", "firmware.factory.bin", "THCraft-Thai-Fonts.zip", "Sakura-Theme.zip")
 fonts = sorted(font_root.rglob("*.cpfont"))
 if not fonts or any(len(path.relative_to(font_root).parts) != 2 for path in fonts):
     raise SystemExit("Expected fontpacks/<family>/<family>_<size>.cpfont")
@@ -156,6 +181,9 @@ for path in fonts:
         header = font.read(32)
     if len(header) != 32 or header[:10] != b"CPFONT\0\0\x04\x00":
         raise SystemExit(f"Not a CPFont v4 file: {path}")
+pictures = sorted(theme_root.rglob("*.bmp"))
+if len(pictures) != 96:
+    raise SystemExit(f"Expected 96 Sakura pictures, found {len(pictures)}")
 
 if output.exists():
     unexpected = {p.name for p in output.iterdir()} - set(artifacts) - {"SHA256SUMS"}
@@ -177,6 +205,18 @@ with tempfile.TemporaryDirectory(prefix=f"{target}-", dir=output.parent) as temp
         if bad_member is not None:
             raise SystemExit(f"Damaged font ZIP member: {bad_member}")
     print(f"Staged {len(families)} families, {len(fonts)} fonts from fontpacks", flush=True)
+    theme_zip = stage / artifacts[3]
+    with zipfile.ZipFile(
+        theme_zip, "w", compression=zipfile.ZIP_DEFLATED,
+        compresslevel=9, strict_timestamps=False,
+    ) as archive:
+        for path in pictures:
+            archive.write(path, path.relative_to(theme_root).as_posix())
+    with zipfile.ZipFile(theme_zip) as archive:
+        bad_member = archive.testzip()
+        if bad_member is not None:
+            raise SystemExit(f"Damaged theme ZIP member: {bad_member}")
+    print(f"Staged {len(pictures)} Sakura pictures", flush=True)
 
     build_env = os.environ.copy()
     build_env.update(PYTHONUTF8="1", PYTHONIOENCODING="utf-8")
@@ -202,7 +242,7 @@ PY
 
 `firmware.factory.bin` is generated by the build; do not rename `firmware.bin`
 to create it. Copy both from the **same successful build**. `SHA256SUMS` contains
-three lines, using the bare artifact filenames, and does not include itself or
+four lines, using the bare artifact filenames, and does not include itself or
 older release bundles. When packaging X3 and X4 together, build `gh_release`
 once and use those same two binaries for both destinations.
 
@@ -220,15 +260,16 @@ On Linux/Windows Git Bash without `shasum`, use:
 (cd "Release/${RELEASE_TARGET:-x4pro-thai}" && sha256sum -c SHA256SUMS)
 ```
 
-All three entries must report `OK`. Confirm that the output directory contains
-exactly the four files shown above. Changing any binary or the font ZIP requires
+All four entries must report `OK`. Confirm that the output directory contains
+exactly the five files shown above. Changing any binary or ZIP requires
 regenerating `SHA256SUMS`.
 
 Before distribution, test the firmware on **each target device** and install the ZIP's
-`fonts/` directory at the SD-card root. Check that all library families can be
-selected, Thai stacked marks render correctly, and page turns work in all four
-orientations. A successful build and checksum verification do not replace
-hardware testing.
+`fonts/` directory at the SD-card root. Unzip `Sakura-Theme.zip` at the SD-card
+root as well, select **UI Theme → Sakura**, and check the home screen in day and
+Night mode. Check that all library families can be selected, Thai stacked
+marks render correctly, and page turns work in all four orientations. A
+successful build and checksum verification do not replace hardware testing.
 
 ### Public-distribution licensing gate
 
@@ -243,4 +284,7 @@ Preserve the applicable copyright attributions, license texts and source
 obligations. Preserve the OFL requirements for the other families and any Noto
 fallback glyphs as well; those do not relicense Garuda or JS-Jindara.
 
-Hardware testing and licensing clearance remain separate from local packaging..
+The Sakura pictures come from the source art in `themepacks/sakura/source/`.
+Confirm the right to redistribute that art before public distribution.
+
+Hardware testing and licensing clearance remain separate from local packaging.
