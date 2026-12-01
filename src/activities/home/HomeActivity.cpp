@@ -10,6 +10,7 @@
 #include <LibraryBuilder.h>
 #include <LibraryIndexFile.h>
 #include <Memory.h>
+#include <Txt.h>
 #include <Utf8.h>
 #include <Xtc.h>
 
@@ -160,6 +161,11 @@ bool HomeActivity::loadRecentCovers(int coverHeight) {
       if (!book.coverBmpPath.empty() &&
           Storage.exists(UITheme::getCoverThumbPath(book.coverBmpPath, thumbHeight).c_str()))
         continue;
+      // A TXT or Markdown book has a cover only through a companion image.
+      if (Txt::isTxtOrMd(book.path) && Txt::findCompanionCoverImage(book.path).empty()) {
+        book.coverBmpPath.clear();
+        continue;
+      }
 
       if (!showingLoading) {
         showingLoading = true;

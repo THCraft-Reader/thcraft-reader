@@ -239,7 +239,8 @@ TEST(ThaiShapeTest, NativeCpfontPrewarmIncludesDecomposedGlyphsAndSnapshotSurviv
     for (const auto& p : output) {
       EXPECT_LT(p.codepoint, 0xE000u);
       ASSERT_TRUE(font.getEpdFont()->hasCodepoint(p.codepoint));
-      const auto* glyph = font.getEpdFont()->getGlyph(p.codepoint);
+      EpdGlyph scratch;
+      const auto* glyph = font.getEpdFont()->getGlyph(p.codepoint, scratch);
       ASSERT_NE(nullptr, glyph);
       EXPECT_FALSE(font.isOverflowGlyph(glyph));
     }

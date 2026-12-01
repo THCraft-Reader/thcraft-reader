@@ -365,6 +365,33 @@ void expectShape(SdCardFont& font, uint8_t style = 0) {
 }
 }  // namespace
 
+TEST(SdCardFontTest, FullWidthRecordsKeepTheirOverflowAndResidentBitmaps) {
+  makeFont();
+  constexpr size_t glyphOffset = 64 + 24;
+  put16(glyphOffset + 4, static_cast<uint16_t>(-160));
+  put16(glyphOffset + 6, 180);
+  sdFontTestFile.back() = 0xA5;  // Last byte of FIRST's bitmap, at file-relative bitmap offset 65536.
+  SdCardFont font;
+  ASSERT_TRUE(font.load("fixture"));
+  EpdGlyph scratch;
+  const auto* cold = font.getEpdFont()->getGlyph(FIRST, scratch);
+  ASSERT_NE(cold, nullptr);
+  EXPECT_EQ(cold->left, -160);
+  EXPECT_EQ(cold->top, 180);
+  EXPECT_EQ(cold->dataOffset, 65536U);
+  ASSERT_TRUE(font.isOverflowGlyph(cold));
+  const auto* bitmap = font.getOverflowBitmap(cold);
+  ASSERT_NE(bitmap, nullptr);
+  EXPECT_EQ(bitmap[BITMAP_BYTES - 1], 0xA5);
+  ASSERT_EQ(0, font.prewarm(page(FIRST, 1).c_str(), 1));
+  const auto* resident = font.getEpdFont()->getGlyph(FIRST, scratch);
+  ASSERT_NE(resident, nullptr);
+  EXPECT_EQ(resident, font.getEpdFont()->data->glyph);
+  EXPECT_EQ(resident->left, -160);
+  EXPECT_EQ(resident->top, 180);
+  EXPECT_EQ(font.getEpdFont()->data->bitmap[resident->dataOffset + BITMAP_BYTES - 1], 0xA5);
+}
+
 TEST(SdCardFontTest, CompletePagesReplaceEarlierGlyphs) {
   makeFont();
   SdCardFont font;
@@ -564,7 +591,8 @@ TEST(SdCardFontTest, SnapshotAllocationFailureLeavesNativeFontUsableAndReloadRec
   EXPECT_EQ(nullptr, font.getEpdFont()->getThaiShape());
   const auto nativeHash = font.contentHash();
   ASSERT_EQ(0, font.prewarm("\xE0\xB8\x81", 1, false, false));
-  ASSERT_NE(nullptr, font.getEpdFont()->getGlyph(0xE01));
+  EpdGlyph scratch;
+  ASSERT_NE(nullptr, font.getEpdFont()->getGlyph(0xE01, scratch));
   ASSERT_TRUE(font.load("fixture.cpfont"));
   expectShape(font);
   EXPECT_NE(nativeHash, font.contentHash());
@@ -587,7 +615,8 @@ TEST(SdCardFontTest, IncompleteOrCorruptMetricReadsNeverPublishPartialSnapshots)
       if (allocation.pointer) EXPECT_NE(THAI_METRICS_BYTES, allocation.size);
     sdFontTestFailReadOffset = static_cast<size_t>(-1);
     ASSERT_EQ(0, font.prewarm("\xE0\xB8\x81", 1, false, false));
-    ASSERT_NE(nullptr, font.getEpdFont()->getGlyph(0xE01));
+    EpdGlyph scratch;
+    ASSERT_NE(nullptr, font.getEpdFont()->getGlyph(0xE01, scratch));
   }
 }
 
@@ -836,12 +865,14 @@ TEST(SdCardFontTest, ExactMainCapReservesSeparatorsAndRejectsOnlyTheNextIdentity
     }
     ASSERT_EQ(0, result);
     for (const uint32_t i : {0u, 4095u}) {
-      const auto* glyph = font.getEpdFont()->getGlyph(0x4E00 + i);
+      EpdGlyph scratch;
+      const auto* glyph = font.getEpdFont()->getGlyph(0x4E00 + i, scratch);
       ASSERT_NE(nullptr, glyph);
       EXPECT_EQ((10 + (i + 2) % 17) << 4, glyph->advanceX);
     }
     for (const char separator : {' ', '-'}) {
-      const auto* glyph = font.getEpdFont()->getGlyph(separator);
+      EpdGlyph scratch;
+      const auto* glyph = font.getEpdFont()->getGlyph(separator, scratch);
       ASSERT_NE(nullptr, glyph);
       EXPECT_EQ((separator == ' ' ? 10 : 11) << 4, glyph->advanceX);
     }
@@ -911,7 +942,8 @@ TEST(SdCardFontTest, MixedMetricsMatchRenderPrewarmAfterCacheRelease) {
     EXPECT_EQ(3u, cursor.consumedBytes());  // Unmarked bases need no positioned cluster.
     ASSERT_EQ(0, font.prewarm("\xE0\xB8\x81 D EF \xE4\xB8\x80 B-", 1, false, true, false));
     for (size_t i = 0; i < std::size(codepoints); ++i) {
-      const auto* glyph = font.getEpdFont()->getGlyph(codepoints[i]);
+      EpdGlyph scratch;
+      const auto* glyph = font.getEpdFont()->getGlyph(codepoints[i], scratch);
       ASSERT_NE(nullptr, glyph);
       EXPECT_EQ(cold[i], glyph->advanceX);
     }
