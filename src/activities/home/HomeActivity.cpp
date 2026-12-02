@@ -124,6 +124,13 @@ void HomeActivity::resolveCoverPaths() {
 }
 
 void HomeActivity::loadRecentCover(RecentBook& book, int height) {
+  // Thumbnails are stored at the UI-scaled (physical) size, which is also the
+  // size UITheme::getCoverThumbPath() names them by. Generating at the raw
+  // logical height wrote thumb_<h> while the home read thumb_<scaled>, so on a
+  // UI-scaled board (the Plus) the file was never found -> placeholder covers.
+  // coverThumbPixels() is the identity on 1.0-scale boards, so the fleet is
+  // unaffected.
+  const int physHeight = UITheme::coverThumbPixels(height);
   // Only one parser lives at a time; EPUB/XTC objects exceed the stack budget.
   if (FsHelpers::hasReflowableBookExtension(book.path)) {
     auto epub = makeUniqueNoThrow<Epub>(book.path, "/.crosspoint");
@@ -132,7 +139,7 @@ void HomeActivity::loadRecentCover(RecentBook& book, int height) {
       return;
     }
     book.coverBmpPath = epub->getThumbBmpPath();
-    if (!epub->generateThumbBmpFromSource(height)) {
+    if (!epub->generateThumbBmpFromSource(physHeight)) {
       LOG_ERR("HOME", "Failed to generate EPUB thumbnail: %s", book.path.c_str());
     }
   } else if (FsHelpers::hasXtcExtension(book.path)) {
@@ -142,7 +149,7 @@ void HomeActivity::loadRecentCover(RecentBook& book, int height) {
       return;
     }
     book.coverBmpPath = xtc->getThumbBmpPath();
-    if (!Storage.exists(xtc->getThumbBmpPath(height).c_str()) && (!xtc->load() || !xtc->generateThumbBmp(height))) {
+    if (!Storage.exists(xtc->getThumbBmpPath(physHeight).c_str()) && (!xtc->load() || !xtc->generateThumbBmp(physHeight))) {
       LOG_ERR("HOME", "Failed to generate XTC thumbnail: %s", book.path.c_str());
     }
   }

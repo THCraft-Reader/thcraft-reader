@@ -109,7 +109,12 @@ bool bookcovers::prepareForReader(GfxRenderer& renderer, const std::string& book
   // Grid slot height is known only after its layout; HomeActivity prepares those thumbs.
   if (!UITheme::hasCoverGridHome()) {
     const int themeHeight = GUI.homeCoverThumbHeight(renderer);
-    request.thumbHeight = themeHeight > 0 ? themeHeight : UITheme::getInstance().getMetrics().homeCoverHeight;
+    const int logicalHeight = themeHeight > 0 ? themeHeight : UITheme::getInstance().getMetrics().homeCoverHeight;
+    // Store at the UI-scaled size the home reads back via getCoverThumbPath();
+    // generating at the raw logical height orphaned the pre-made thumb on a
+    // UI-scaled board (the Plus), forcing the home to re-decode. Identity on
+    // 1.0-scale boards. Matches HomeActivity::loadRecentCover.
+    request.thumbHeight = UITheme::coverThumbPixels(logicalHeight);
   }
   request.sleepCover = SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER ||
                        SETTINGS.sleepScreen == CrossPointSettings::SLEEP_SCREEN_MODE::COVER_CUSTOM ||

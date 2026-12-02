@@ -75,6 +75,10 @@ bool needsThumb(const RecentBook& book, const int height) {
 }
 
 void generateThumb(RecentBook& book, const int height) {
+  // Store at the UI-scaled size that thumbPath()/getCoverThumbPath() reads back
+  // (identity on 1.0-scale boards); raw height left UI-scaled boards without a
+  // matching file. Mirrors HomeActivity::loadRecentCover.
+  const int physHeight = UITheme::coverThumbPixels(height);
   if (FsHelpers::hasReflowableBookExtension(book.path)) {
     auto epub = makeUniqueNoThrow<Epub>(book.path, "/.crosspoint");
     if (!epub) {
@@ -82,7 +86,7 @@ void generateThumb(RecentBook& book, const int height) {
       return;
     }
     book.coverBmpPath = epub->getThumbBmpPath();
-    if (!epub->generateThumbBmpFromSource(height)) {
+    if (!epub->generateThumbBmpFromSource(physHeight)) {
       LOG_ERR("THOME", "Failed to generate EPUB thumbnail: %s", book.path.c_str());
     }
   } else if (FsHelpers::hasXtcExtension(book.path)) {
@@ -92,7 +96,7 @@ void generateThumb(RecentBook& book, const int height) {
       return;
     }
     book.coverBmpPath = xtc->getThumbBmpPath();
-    if (!xtc->load() || !xtc->generateThumbBmp(height)) {
+    if (!xtc->load() || !xtc->generateThumbBmp(physHeight)) {
       LOG_ERR("THOME", "Failed to generate XTC thumbnail: %s", book.path.c_str());
     }
   }
