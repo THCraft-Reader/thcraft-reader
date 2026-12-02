@@ -55,10 +55,12 @@
 #include "activities/ActivityManager.h"
 #include "activities/settings/SdFirmwareUpdateActivity.h"
 #include "components/UITheme.h"
+#include "components/icons/hiResIcons.h"
 #include "fontIds.h"
 #include "platform/UsbSerialJtagHandoff.h"
 #include "sync/SyncEngine.h"
 #include "util/ButtonNavigator.h"
+#include "util/Gray16Tuning.h"
 #include "util/PluginEvents.h"
 #include "util/ScreenshotUtil.h"
 #include "util/SlideSwitch.h"
@@ -111,16 +113,37 @@ EpdFontFamily notosans18FontFamily(18, &notosans18RegularFont, &notosans18BoldFo
 
 #endif  // OMIT_FONTS
 
-EpdFont smallFont(&ubuntu_8_regular);
-EpdFontFamily smallFontFamily(8, &smallFont);
+// Boards with a UI scale draw the UI faces from 2-bit data. A 1.5x board has
+// the faces at their drawn sizes (12, 15 and 18 pt); another scale gets the
+// 8, 10 and 12 pt faces scaled at runtime (GfxRenderer::insertUiFont).
+// Unscaled boards keep the 1-bit faces; the faces a build does not pick are
+// dropped by the linker.
+#include <builtinFonts/ubuntu_10_bold_2bit.h>
+#include <builtinFonts/ubuntu_10_regular_2bit.h>
+#include <builtinFonts/ubuntu_12_bold_2bit.h>
+#include <builtinFonts/ubuntu_12_regular_2bit.h>
+#include <builtinFonts/ubuntu_15_bold_2bit.h>
+#include <builtinFonts/ubuntu_15_regular_2bit.h>
+#include <builtinFonts/ubuntu_18_bold_2bit.h>
+#include <builtinFonts/ubuntu_18_regular_2bit.h>
+#include <builtinFonts/ubuntu_8_regular_2bit.h>
+constexpr bool kScaledUi = BoardConfig::DEFAULT_DEVICE.uiScale != 1.0f;
+constexpr bool kNativeUiFaces = BoardConfig::DEFAULT_DEVICE.uiScale == 1.5f;
 
-EpdFont ui10RegularFont(&ubuntu_10_regular);
-EpdFont ui10BoldFont(&ubuntu_10_bold);
-EpdFontFamily ui10FontFamily(10, &ui10RegularFont, &ui10BoldFont);
+EpdFont smallFont(kNativeUiFaces ? &ubuntu_12_regular_2bit : kScaledUi ? &ubuntu_8_regular_2bit : &ubuntu_8_regular);
+EpdFontFamily smallFontFamily(kNativeUiFaces ? 12 : 8, &smallFont);
 
-EpdFont ui12RegularFont(&ubuntu_12_regular);
-EpdFont ui12BoldFont(&ubuntu_12_bold);
-EpdFontFamily ui12FontFamily(12, &ui12RegularFont, &ui12BoldFont);
+EpdFont ui10RegularFont(kNativeUiFaces ? &ubuntu_15_regular_2bit
+                        : kScaledUi    ? &ubuntu_10_regular_2bit
+                                       : &ubuntu_10_regular);
+EpdFont ui10BoldFont(kNativeUiFaces ? &ubuntu_15_bold_2bit : kScaledUi ? &ubuntu_10_bold_2bit : &ubuntu_10_bold);
+EpdFontFamily ui10FontFamily(kNativeUiFaces ? 15 : 10, &ui10RegularFont, &ui10BoldFont);
+
+EpdFont ui12RegularFont(kNativeUiFaces ? &ubuntu_18_regular_2bit
+                        : kScaledUi    ? &ubuntu_12_regular_2bit
+                                       : &ubuntu_12_regular);
+EpdFont ui12BoldFont(kNativeUiFaces ? &ubuntu_18_bold_2bit : kScaledUi ? &ubuntu_12_bold_2bit : &ubuntu_12_bold);
+EpdFontFamily ui12FontFamily(kNativeUiFaces ? 18 : 12, &ui12RegularFont, &ui12BoldFont);
 
 // Definitions for SilentRestart.h. RTC_NOINIT survives ESP.restart() but not power loss.
 RTC_NOINIT_ATTR uint32_t silentRebootMagic;
@@ -666,9 +689,19 @@ void setupDisplayAndFonts(bool seamless = false) {
   renderer.insertFont(NOTOSANS_16_FONT_ID, notosans16FontFamily);
   renderer.insertFont(NOTOSANS_18_FONT_ID, notosans18FontFamily);
 #endif  // OMIT_FONTS
-  renderer.insertFont(UI_10_FONT_ID, ui10FontFamily);
-  renderer.insertFont(UI_12_FONT_ID, ui12FontFamily);
-  renderer.insertFont(SMALL_FONT_ID, smallFontFamily);
+#if CROSSPOINT_HIRES_UI_ICONS
+  renderer.setHiResIcons(kHiResIcons, sizeof(kHiResIcons) / sizeof(kHiResIcons[0]));
+#endif
+  // UI faces follow the board's UI scale; reader fonts keep their own sizes.
+  if (kNativeUiFaces) {
+    renderer.insertFont(UI_10_FONT_ID, ui10FontFamily);
+    renderer.insertFont(UI_12_FONT_ID, ui12FontFamily);
+    renderer.insertFont(SMALL_FONT_ID, smallFontFamily);
+  } else {
+    renderer.insertUiFont(UI_10_FONT_ID, ui10FontFamily);
+    renderer.insertUiFont(UI_12_FONT_ID, ui12FontFamily);
+    renderer.insertUiFont(SMALL_FONT_ID, smallFontFamily);
+  }
 
   sdFontSystem.begin(renderer, smallFontFamily, ui10FontFamily, ui12FontFamily);
 
@@ -677,6 +710,16 @@ void setupDisplayAndFonts(bool seamless = false) {
 
 void setup() {
   BoardConfig::holdPowerRails();
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // A deep-sleep wake is the power-off fallback (the Plus's only deep sleep),
+  // woken by the expander's INT, which any key or the accelerometer can pull.
+  // Unless the power key is held, sleep again now: before the rest of setup, so
+  // a short press is still down, and without repeating the power-off pulses.
+  if (BoardConfig::isMetalioEInk4Plus() && esp_reset_reason() == ESP_RST_DEEPSLEEP &&
+      !freeink::metalioplus::powerKeyHeld()) {
+    powerManager.sleepOnExpanderKey();
+  }
+#endif
 
 #ifdef ENABLE_SERIAL_LOG
 #ifdef CROSSPOINT_WAIT_FOR_USB_SERIAL
@@ -719,15 +762,30 @@ void setup() {
     WiFi.onEvent(applyTxCap, ARDUINO_EVENT_WIFI_STA_START);
     WiFi.onEvent(applyTxCap, ARDUINO_EVENT_WIFI_AP_START);
   }
+#if FREEINK_DEVICE_METALIO_EINK4_PLUS
+  // The AP dropped the S31 for missing ACKs (802.11 reason 34) seconds after
+  // joining and NTP replies went missing. Alongside the profile's 15 dBm TX cap:
+  // no modem sleep from station start (the web server only turns it off once it
+  // starts, after the NTP wait) and 802.11b/g/n only (the S31's 11ax runs on a
+  // pre-release driver). Set before the station connects.
+  WiFi.onEvent(
+      [](arduino_event_id_t, arduino_event_info_t) {
+        esp_err_t err = esp_wifi_set_ps(WIFI_PS_NONE);
+        if (err != ESP_OK) LOG_ERR("WIFI", "Disabling power save failed: %d", err);
+        err = esp_wifi_set_protocol(WIFI_IF_STA, WIFI_PROTOCOL_11B | WIFI_PROTOCOL_11G | WIFI_PROTOCOL_11N);
+        if (err != ESP_OK) LOG_ERR("WIFI", "Limiting to 802.11b/g/n failed: %d", err);
+      },
+      ARDUINO_EVENT_WIFI_STA_START);
+#endif
 
   const auto wakeupReason = gpio.getWakeupReason();
   // Sample the wake hold now — a click wake is released within milliseconds of
   // boot — but defer the sleep-or-boot decision until SETTINGS is loaded below:
   // click-to-wake is a setting, and an X4 battery power-off cuts all power, so
   // only SD state survives to the next boot.
-  // The Metalio boots after the button is released, so it skips the check.
+  // The Metalio boards boot after the button is released, so they skip the check.
   const bool wakeHoldVerified = wakeupReason != HalGPIO::WakeupReason::PowerButton || BoardConfig::isMetalioEInk4() ||
-                                gpio.verifyPowerButtonWakeup();
+                                BoardConfig::isMetalioEInk4Plus() || gpio.verifyPowerButtonWakeup();
   // EEGO A4: a power-button wake needs the button held until 400 ms after boot
   // unless a click is set to wake. Sampled here, at the deadline; the decision
   // waits for SETTINGS like the one above. A released button ends the wait.
@@ -1067,14 +1125,73 @@ void loop() {
         uint8_t* buf = display.getFrameBuffer();
         logSerial.write(buf, bufferSize);
         logSerial.printf("SCREENSHOT_END\n");
+      } else if (cmd.startsWith("KEY ")) {
+        // CMD:KEY CONFIRM|BACK|NEXT|PREV: one click, as from a page turner.
+        String key = cmd.substring(4);
+        key.trim();
+        key.toUpperCase();
+        const RemoteButton button = key == "CONFIRM" ? RemoteButton::Confirm
+                                    : key == "BACK"  ? RemoteButton::Back
+                                    : key == "NEXT"  ? RemoteButton::Next
+                                    : key == "PREV"  ? RemoteButton::Previous
+                                                     : RemoteButton::None;
+        logSerial.print(mappedInputManager.injectRemoteClick(button) ? "KEY_OK\n" : "KEY_ERR\n");
+      } else if (cmd.startsWith("LIGHT ")) {
+        // CMD:LIGHT percent: frontlight brightness, 0 = off. Not saved.
+        const long percent = cmd.substring(6).toInt();
+        if (Frontlight.present() && percent >= 0 && percent <= 100) {
+          if (percent > 0) Frontlight.setBrightness(static_cast<uint8_t>(percent));
+          Frontlight.setOn(percent > 0);
+          logSerial.print("LIGHT_OK\n");
+        } else {
+          logSerial.print("LIGHT_ERR\n");
+        }
+      } else if (cmd.startsWith("TAP ")) {
+        // CMD:TAP fx fy [ms]: touch at a fraction (0..1) of the screen as it is shown, from the
+        // top left, held ms milliseconds (default: lifted on the next loop pass).
+        float fx = -1.0f;
+        float fy = -1.0f;
+        unsigned long holdMs = 0;
+        if (sscanf(cmd.c_str() + 4, "%f %f %lu", &fx, &fy, &holdMs) >= 2 && fx >= 0 && fx <= 1 && fy >= 0 &&
+            fy <= 1) {
+          // Inverse of GfxRenderer::tapToLogical's orientation mapping.
+          float nx = fx;
+          float ny = fy;
+          switch (renderer.getOrientation()) {
+            case GfxRenderer::Portrait:
+              nx = fy;
+              ny = 1.0f - fx;
+              break;
+            case GfxRenderer::PortraitInverted:
+              nx = 1.0f - fy;
+              ny = fx;
+              break;
+            case GfxRenderer::LandscapeClockwise:
+              nx = 1.0f - fx;
+              ny = 1.0f - fy;
+              break;
+            default:
+              break;
+          }
+          gpio.injectTap(nx, ny, holdMs);
+          logSerial.print("TAP_OK\n");
+        } else {
+          logSerial.print("TAP_ERR\n");
+        }
       }
+#if CROSSPOINT_GRAY16_TUNING
+      else {
+        handleGray16Command(cmd);
+      }
+#endif
     }
   }
 
   // Check for any user activity (button press or release) or active background work
   static unsigned long lastActivityTime = millis();
   const bool userInput = gpio.wasAnyPressed() || gpio.wasAnyReleased() || gpio.wasTouchActivity() ||
-                         halTiltSensor.hadActivity() || remoteActed;
+                         halTiltSensor.hadActivity() || remoteActed ||
+                         mappedInputManager.hasRemoteClick();
   if (userInput) lastInputTime = millis();
   idleDisplayWhileAwake();
   if (userInput || activityManager.preventAutoSleep()) {
@@ -1124,7 +1241,11 @@ void loop() {
   const bool powerDoubleClickEnabled =
       CrossPointSettings::hasPowerDoubleClick() && SETTINGS.doublePwrBtn != CrossPointSettings::IGNORE;
 
-  const unsigned long sleepTimeoutMs = SETTINGS.getSleepTimeoutMs();
+#ifndef CROSSPOINT_NO_AUTO_SLEEP
+#define CROSSPOINT_NO_AUTO_SLEEP 0
+#endif
+  // CROSSPOINT_NO_AUTO_SLEEP=1 keeps the device awake on a test bench; the power key still sleeps it.
+  const unsigned long sleepTimeoutMs = CROSSPOINT_NO_AUTO_SLEEP ? 0 : SETTINGS.getSleepTimeoutMs();
   if (sleepTimeoutMs > 0 && millis() - lastActivityTime >= sleepTimeoutMs) {
     LOG_DBG("SLP", "Auto-sleep triggered after %lu ms of inactivity", sleepTimeoutMs);
     enterDeepSleep(true);

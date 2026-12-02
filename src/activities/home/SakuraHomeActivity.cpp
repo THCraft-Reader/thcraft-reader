@@ -334,6 +334,29 @@ bool SakuraHomeActivity::drawPicture(const int x, const int y, const int lookAt)
   const char* night = display.isInverted() ? NIGHT_FOLDER : "";
   char path[56];
   const ArtSet& art = ART_SETS[artSetIndex];
+  // On a UI-scaled board (the Plus) the logical art box is larger than the
+  // 480-space source, so the scaled set must be upscaled and looks coarse. If a
+  // picture authored at the physical box size is on the card, draw it 1:1 in
+  // physical pixels instead. Its folder is named for that physical width (720).
+  if (renderer.uiScale() != 1.0f) {
+    int px = x, py = y, pw = art.width, ph = art.height;
+    renderer.physicalRect(px, py, pw, ph);
+    char hiPath[56];
+    snprintf(hiPath, sizeof(hiPath), "%s/%d%s/%s-%d.bmp", art.dir, pw, night, pose, petalFrame);
+    HalFile hiFile;
+    if (Storage.openFileForRead("SAKURA", hiPath, hiFile)) {
+      Bitmap hiBitmap(hiFile);
+      bool hiDrawn =
+          hiBitmap.parseHeaders() == BmpReaderError::Ok && hiBitmap.getWidth() == pw && hiBitmap.getHeight() == ph;
+      if (hiDrawn) {
+        const GfxRenderer::PhysicalScope physical(renderer);
+        hiDrawn = renderer.drawBitmap(hiBitmap, px, py, pw, ph);
+        if (hiDrawn) renderer.preserveImagePolarity(px, py, pw, ph);
+      }
+      hiFile.close();
+      if (hiDrawn) return true;
+    }
+  }
   snprintf(path, sizeof(path), "%s%s/%s-%d.bmp", art.dir, night, pose, petalFrame);
   HalFile file;
   if (!Storage.openFileForRead("SAKURA", path, file)) return false;
@@ -341,7 +364,10 @@ bool SakuraHomeActivity::drawPicture(const int x, const int y, const int lookAt)
   Bitmap bitmap(file);
   if (bitmap.parseHeaders() == BmpReaderError::Ok && bitmap.getWidth() == art.width &&
       bitmap.getHeight() == art.height) {
-    drawn = renderer.drawBitmap(bitmap, x, y, art.width, art.height);
+    // allowUpscale: on a UI-scaled board the logical art box is larger than the
+    // 480x800 source, so fill it rather than drawing the art native-size in a
+    // corner. No-op on boards drawn 1:1 (where the box equals the source).
+    drawn = renderer.drawBitmap(bitmap, x, y, art.width, art.height, 0, 0, false, true);
     // drawBitmap keeps a picture's colors in Night mode by flipping its area.
     // The picture is the whole screen and the header and signs go on top, so
     // flip it back: the home then follows Night mode like other screens.

@@ -17,7 +17,7 @@ class ImageBlock final : public Block {
   bool hasValidCache() const;
   bool needsDecode() const;
   bool prepare(GfxRenderer& renderer, int x, int y) const;
-  void renderPlaceholder(GfxRenderer& renderer, int x, int y) const;
+  void renderPlaceholder(GfxRenderer& renderer, int x, int y, int width, int height) const;
   static void clearRenderFailures();
 
   // A page render draws its image up to ~13 times (BW double-refresh plus every
@@ -42,7 +42,7 @@ class ImageBlock final : public Block {
   static std::unique_ptr<ImageBlock> deserialize(HalFile& file);
 
  private:
-  bool decode(GfxRenderer& renderer, int x, int y) const;
+  bool decode(GfxRenderer& renderer, int x, int y, int width, int height) const;
 
   std::string imagePath;
   std::string srcPath;  // book-internal source href; empty once known-extracted

@@ -332,32 +332,43 @@ bool ImageBlock::prepare(GfxRenderer& renderer, const int x, const int y) const 
       return false;
     }
   }
-  return decode(renderer, x, y);
+  // Draw-time pixels go through the physical (panel-pixel) path; this is the
+  // identity except on UI-scaled boards (Metalio E-Ink4-Plus).
+  int px = x, py = y, pw = width, ph = height;
+  renderer.physicalRect(px, py, pw, ph);
+  const GfxRenderer::PhysicalScope physical(renderer);
+  return decode(renderer, px, py, pw, ph);
 }
 
-void ImageBlock::renderPlaceholder(GfxRenderer& renderer, const int x, const int y) const {
-  renderer.fillRect(x, y, width, height, true);
-  if (width > 2 && height > 2) {
-    renderer.fillRect(x + 1, y + 1, width - 2, height - 2, false);
+void ImageBlock::renderPlaceholder(GfxRenderer& renderer, const int x, const int y, const int w, const int h) const {
+  renderer.fillRect(x, y, w, h, true);
+  if (w > 2 && h > 2) {
+    renderer.fillRect(x + 1, y + 1, w - 2, h - 2, false);
   }
 }
 
-void ImageBlock::render(GfxRenderer& renderer, const int x, const int y) {
+void ImageBlock::render(GfxRenderer& renderer, const int logicalX, const int logicalY) {
   // Image drawing bypasses text scan suppression and contributes no glyphs.
   FontCacheManager* fcm = renderer.getFontCacheManager();
   if (fcm && fcm->isScanning()) return;
 
-  LOG_DBG("IMG", "Rendering image at %d,%d: %s (%dx%d)", x, y, imagePath.c_str(), width, height);
-
+  // Bounds-check in logical (layout) units — the page positions the box in them.
   const int screenWidth = renderer.getScreenWidth();
   const int screenHeight = renderer.getScreenHeight();
-
-  // Bounds check render position using logical screen dimensions
-  if (x < 0 || y < 0 || x + width > screenWidth || y + height > screenHeight) {
-    LOG_ERR("IMG", "Invalid render position: (%d,%d) size (%dx%d) screen (%dx%d)", x, y, width, height, screenWidth,
-            screenHeight);
+  if (logicalX < 0 || logicalY < 0 || logicalX + width > screenWidth || logicalY + height > screenHeight) {
+    LOG_ERR("IMG", "Invalid render position: (%d,%d) size (%dx%d) screen (%dx%d)", logicalX, logicalY, width, height,
+            screenWidth, screenHeight);
     return;
   }
+
+  // The decoders write panel pixels straight into the framebuffer, so draw at
+  // the physical size of the laid-out box and in physical coordinates. This is
+  // the identity on every board but the UI-scaled ones (Metalio E-Ink4-Plus).
+  int x = logicalX, y = logicalY, w = width, h = height;
+  renderer.physicalRect(x, y, w, h);
+  const GfxRenderer::PhysicalScope physical(renderer);
+
+  LOG_DBG("IMG", "Rendering image at %d,%d: %s (%dx%d)", x, y, imagePath.c_str(), w, h);
 
   // Tiled grayscale (#2190): skip the whole image when it doesn't touch the
   // active band. The per-pixel writer already clips off-band pixels, but without
@@ -365,30 +376,30 @@ void ImageBlock::render(GfxRenderer& renderer, const int x, const int y) {
   // and discarded the result — the dominant cost of AA on image pages. The check
   // is orientation-aware and returns true when no strip is active, so the BW
   // pass and non-tiled controllers render the image exactly as before.
-  if (!renderer.glyphIntersectsStrip(x, y, x + width - 1, y + height - 1)) {
+  if (!renderer.glyphIntersectsStrip(x, y, x + w - 1, y + h - 1)) {
     return;
   }
 
   if (imageFailedThisRender(imagePath)) {
-    renderPlaceholder(renderer, x, y);
+    renderPlaceholder(renderer, x, y, w, h);
     return;
   }
 
   // Try to render from cache first
   std::string cachePath = getCachePath(imagePath);
-  if (renderFromCache(renderer, cachePath, x, y, width, height)) {
-    renderer.preserveImagePolarity(x, y, width, height);
+  if (renderFromCache(renderer, cachePath, x, y, w, h)) {
+    renderer.preserveImagePolarity(x, y, w, h);
     return;  // Successfully rendered from cache
   }
 
-  if (decode(renderer, x, y)) {
-    renderer.preserveImagePolarity(x, y, width, height);
+  if (decode(renderer, x, y, w, h)) {
+    renderer.preserveImagePolarity(x, y, w, h);
   } else {
-    renderPlaceholder(renderer, x, y);
+    renderPlaceholder(renderer, x, y, w, h);
   }
 }
 
-bool ImageBlock::decode(GfxRenderer& renderer, const int x, const int y) const {
+bool ImageBlock::decode(GfxRenderer& renderer, const int x, const int y, const int w, const int h) const {
   size_t fileSize;
   {
     HalFile file;
@@ -411,8 +422,8 @@ bool ImageBlock::decode(GfxRenderer& renderer, const int x, const int y) const {
   RenderConfig config;
   config.x = x;
   config.y = y;
-  config.maxWidth = width;
-  config.maxHeight = height;
+  config.maxWidth = w;
+  config.maxHeight = h;
   config.useGrayscale = true;
   config.useDithering = true;
   config.performanceMode = false;

@@ -17,11 +17,14 @@ Each set also has a night folder for Night mode: the room is dark with light
 lines and only Sakura, the cat and the lamp stay lit. The device inverts the whole home
 in Night mode, so these files hold the inverse of what the screen shows.
 
-Usage: python3 scripts/generate_sakura_theme.py
+Usage: python3 scripts/generate_sakura_theme.py [folder ...]
 Then copy themepacks/sakura/sd/themes to the root of the SD card.
+With no args it writes every set; pass set folder names (e.g. 720) to write
+only those, so a Pillow version change does not re-dither the other sets.
 """
 
 import math
+import sys
 from pathlib import Path
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
@@ -77,6 +80,11 @@ SETS = [
     # top; a header band at row 20 puts the header box at row 26. The room
     # starts lower to fit.
     Layout(552, 768, 23, 20, 20, 174, "552"),
+    # Metalio E-Ink 4 Plus, 720x1200: the 480 set at the panel's 1.5x UI scale
+    # (sp(480)=720, sp(800)=1200), drawn 1:1 so the dense 1216x684 panel shows a
+    # native picture instead of an upscaled one. Full width, same layout as 480.
+    # SakuraHomeActivity picks it by its physical-box width when uiScale != 1.
+    Layout(720, 1200, 3, 2, 0, HEADER_BAND, "720"),
 ]
 # Night pictures are in this folder inside each set's folder. Keep in sync
 # with NIGHT_FOLDER in SakuraHomeActivity.cpp.
@@ -335,6 +343,7 @@ def check_signs(screen, layout):
 
 
 def main():
+    only = set(sys.argv[1:])  # set folder names to emit; empty means every set
     background = load_gray("background.webp")
     if abs(background.width * HEIGHT - background.height * WIDTH) > background.width * 4:
         raise SystemExit(f"background must be {WIDTH}:{HEIGHT}, got {background.size}")
@@ -346,6 +355,8 @@ def main():
     eyes = load_eyes()
     heads = {pose: turn_head(place_eyes(background, lenses, eyes[pose]), scale, *POSES[pose]) for pose in POSES}
     for layout in SETS:
+        if only and layout.folder not in only:
+            continue
         write_set(heads, layout, OUTPUT / layout.folder, night=False)
         write_set(heads, layout, OUTPUT / layout.folder / NIGHT_FOLDER, night=True)
 
