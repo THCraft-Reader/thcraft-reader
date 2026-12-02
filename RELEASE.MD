@@ -21,6 +21,7 @@ Select the production target with `RELEASE_TARGET` before running the build bloc
 | X3 | `x3-thai` | `gh_release` |
 | EEGO A4 | `eego_a4-thai` | `eego_a4-gh_release` |
 | Metalio E-Ink 4 | `metalio_eink4-thai` | `metalio_eink4-gh_release` |
+| Metalio E-Ink 4 Plus | `metalio_eink4_plus-thai` | `metalio_eink4_plus-gh_release` |
 
 For example, `export RELEASE_TARGET=x4classic-thai` selects X4 Classic.
 Each output directory contains the same five filenames shown above. X4 and X3
@@ -108,7 +109,7 @@ do not infer coverage from a family name or an older release's reports.
 
 ## Theme archive contract
 
-`Sakura-Theme.zip` holds the 96 Sakura home pictures from
+`Sakura-Theme.zip` holds the 144 Sakura home pictures from
 `themepacks/sakura/sd/`, with this installation layout:
 
 ```text
@@ -116,12 +117,15 @@ themes/sakura/<pose>-<frame>.bmp
 themes/sakura/night/<pose>-<frame>.bmp
 themes/sakura/552/<pose>-<frame>.bmp
 themes/sakura/552/night/<pose>-<frame>.bmp
+themes/sakura/720/<pose>-<frame>.bmp
+themes/sakura/720/night/<pose>-<frame>.bmp
 ```
 
-Each of the four folders has 24 pictures. Every package gets the same ZIP; the
-firmware picks the size that fits the screen, and the `night` folder in Night
-mode. Only `.bmp` files are included. The workflow does not regenerate the
-pictures. If the art or `scripts/generate_sakura_theme.py` changed, run the
+Each of the six folders has 24 pictures. The `720` set (720 × 1200) is the
+hi-res art the UI-scaled Metalio E-Ink 4 Plus home draws; the other targets
+ignore it. Every package gets the same ZIP; the firmware picks the size that
+fits the screen, and the `night` folder in Night mode. Only `.bmp` files are
+included. The workflow does not regenerate the pictures. If the art or `scripts/generate_sakura_theme.py` changed, run the
 script and commit its output first. See `docs/sakura-home.md`.
 
 ## Build and package
@@ -156,6 +160,7 @@ environments = {
     "x3-thai": "gh_release",
     "eego_a4-thai": "eego_a4-gh_release",
     "metalio_eink4-thai": "metalio_eink4-gh_release",
+    "metalio_eink4_plus-thai": "metalio_eink4_plus-gh_release",
 }
 if target not in environments:
     raise SystemExit(f"Unknown RELEASE_TARGET: {target}")
@@ -182,8 +187,8 @@ for path in fonts:
     if len(header) != 32 or header[:10] != b"CPFONT\0\0\x04\x00":
         raise SystemExit(f"Not a CPFont v4 file: {path}")
 pictures = sorted(theme_root.rglob("*.bmp"))
-if len(pictures) != 96:
-    raise SystemExit(f"Expected 96 Sakura pictures, found {len(pictures)}")
+if len(pictures) != 144:
+    raise SystemExit(f"Expected 144 Sakura pictures, found {len(pictures)}")
 
 if output.exists():
     unexpected = {p.name for p in output.iterdir()} - set(artifacts) - {"SHA256SUMS"}
